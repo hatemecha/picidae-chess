@@ -1,0 +1,235 @@
+import { analyzePgn, createEngineCache } from './domain/analysis'
+import { chesscomGamesToRecords, isValidUsername, parseLichessNdjson } from './domain/games'
+import type { GameRecord } from './domain/types'
+import { lazyProvider } from './engine/client'
+import { app, addGames, persistNow, persistSoon, storeAnalyzedGame } from './state.svelte'
+
+export type AccountKind = 'lichess' | 'chesscom'
+
+export const sync = $state<{
+  phase: 'idle' | 'checking' | 'fetching' | 'analyzing'
+  fetchedNew: number
+  analyzedDone: number
+  analyzedTotal: number
+  currentLabel: string
+  error: string | null
+  /** Short message after a successful run (key + params). */
+  lastResult: { key: string; params: Record<string, string | number> } | null
+}>({
+  phase: 'idle',
+  fetchedNew: 0,
+  analyzedDone: 0,
+  analyzedTotal: 0,
+  currentLabel: '',
+  error: null,
+  lastResult: null
+})
+
+/** Games requested on the first sync and per later sync. */
+export const FIRST_SYNC_GAMES = 60
+export const AUTO_SYNC_INTERVAL_MS = 3 * 3600_000
+
+let controller: AbortController | null = null
+const cache = createEngineCache()
+
+export class SyncError extends Error {
+  constructor(public readonly key: string, public readonly detail?: string) {
+    super(key + (detail ? ' (' + detail + ')' : ''))
+    this.name = 'SyncError'
+  }
+}
+
+async function fetchChecked(url: string, init: RequestInit = {}): Promise<Response> {
+  let res: Response
+  try {
+    res = await fetch(url, init)
+  } catch (e) {
+    throw new SyncError('sync.error.network', String((e as Error).message ?? e))
+  }
+  if (res.status === 404) throw new SyncError('sync.error.notFound')
+  if (res.status === 429) throw new SyncError('sync.error.rateLimited')
+  if (!res.ok) throw new SyncError('sync.error.http', String(res.status))
+  return res
+}
+
+/** Checks that the public account exists before linking it. */
+export async function verifyAccount(kind: AccountKind, username: string): Promise<string> {
+  const u = username.trim()
+  if (!isValidUsername(u)) throw new SyncError('sync.error.invalidUser')
+  if (kind === 'lichess') {
+    const res = await fetchChecked('https://lichess.org/api/user/' + encodeURIComponent(u), { headers: { Accept: 'application/json' } })
+    const data = (await res.json()) as { username?: string; disabled?: boolean }
+    if (data.disabled) throw new SyncError('sync.error.notFound')
+    return data.username ?? u
+  }
+  const res = await fetchChecked('https://api.chess.com/pub/player/' + encodeURIComponent(u.toLowerCase()))
+  const data = (await res.json()) as { username?: string }
+  return data.username ?? u
+}
+
+export async function fetchLichessGames(username: string, since: number | undefined, max: number, now: number): Promise<GameRecord[]> {
+  const params = new URLSearchParams({
+    max: String(max),
+    perfType: 'bullet,blitz,rapid,classical,correspondence',
+    pgnInJson: 'true',
+    evals: 'true',
+    clocks: 'true',
+    opening: 'true',
+    sort: 'dateDesc'
+  })
+  if (since) params.set('since', String(since + 1))
+  const res = await fetchChecked('https://lichess.org/api/games/user/' + encodeURIComponent(username) + '?' + params.toString(), {
+    headers: { Accept: 'application/x-ndjson' }
+  })
+  return parseLichessNdjson(await res.text(), username, now)
+}
+
+export async function fetchChesscomGames(username: string, since: number | undefined, max: number, now: number): Promise<GameRecord[]> {
+  const u = encodeURIComponent(username.toLowerCase())
+  const res = await fetchChecked('https://api.chess.com/pub/player/' + u + '/games/archives')
+  const data = (await res.json()) as { archives?: string[] }
+  const archives = Array.isArray(data.archives) ? [...data.archives].reverse() : []
+  const out: GameRecord[] = []
+  for (const url of archives.slice(0, 4)) {
+    if (!/^https:\/\/api\.chess\.com\/pub\/player\/[^/]+\/games\/\d{4}\/\d{2}$/.test(url)) continue
+    const monthRes = await fetchChecked(url)
+    const month = (await monthRes.json()) as { games?: unknown }
+    const records = chesscomGamesToRecords(month.games, username, now).filter((g) => !since || (g.playedAt ?? 0) > since)
+    out.push(...records)
+    if (out.length >= max) break
+    // Older archives cannot contain newer games.
+    if (since && records.length === 0) break
+  }
+  return out.sort((a, b) => (b.playedAt ?? 0) - (a.playedAt ?? 0)).slice(0, max)
+}
+
+export async function linkAccount(kind: AccountKind, username: string): Promise<void> {
+  sync.error = null
+  sync.phase = 'checking'
+  try {
+    const canonical = await verifyAccount(kind, username)
+    app.learner.settings.accounts = { ...app.learner.settings.accounts, [kind]: canonical }
+    if (kind === 'lichess') delete app.learner.sync.lichessLastGameAt
+    else delete app.learner.sync.chesscomLastGameAt
+    await persistNow()
+  } catch (e) {
+    sync.error = e instanceof SyncError ? e.key : 'sync.error.network'
+    sync.phase = 'idle'
+    throw e
+  }
+  sync.phase = 'idle'
+  await syncNow()
+}
+
+export function unlinkAccount(kind: AccountKind): void {
+  const acc = { ...app.learner.settings.accounts }
+  delete acc[kind]
+  app.learner.settings.accounts = acc
+  persistSoon()
+}
+
+/** Downloads new games from linked accounts and analyses everything pending. */
+export async function syncNow(now = Date.now()): Promise<void> {
+  if (sync.phase !== 'idle') return
+  const { lichess, chesscom } = app.learner.settings.accounts
+  sync.error = null
+  sync.lastResult = null
+  sync.fetchedNew = 0
+  let added = 0
+  try {
+    if (lichess || chesscom) {
+      sync.phase = 'fetching'
+      if (lichess) {
+        const since = app.learner.sync.lichessLastGameAt
+        const games = await fetchLichessGames(lichess, since, FIRST_SYNC_GAMES, now)
+        added += addGames(games)
+        const newest = Math.max(since ?? 0, ...games.map((g) => g.playedAt ?? 0))
+        if (newest > 0) app.learner.sync.lichessLastGameAt = newest
+      }
+      if (chesscom) {
+        const since = app.learner.sync.chesscomLastGameAt
+        const games = await fetchChesscomGames(chesscom, since, FIRST_SYNC_GAMES, now)
+        added += addGames(games)
+        const newest = Math.max(since ?? 0, ...games.map((g) => g.playedAt ?? 0))
+        if (newest > 0) app.learner.sync.chesscomLastGameAt = newest
+      }
+      sync.fetchedNew = added
+      app.learner.sync.lastSyncAt = now
+      delete app.learner.sync.lastError
+      await persistNow()
+    }
+  } catch (e) {
+    sync.error = e instanceof SyncError ? e.key : 'sync.error.network'
+    app.learner.sync.lastError = sync.error
+    persistSoon()
+  } finally {
+    sync.phase = 'idle'
+  }
+  await analyzePending()
+  if (!sync.error) sync.lastResult = { key: 'sync.result', params: { added, analyzed: sync.analyzedDone } }
+}
+
+/** Analyses every imported game that has a known learner side and no analysis yet, newest first. */
+export async function analyzePending(): Promise<void> {
+  if (sync.phase !== 'idle') return
+  const pending = app.learner.games
+    .filter((g) => !g.analyzedAt && g.learnerSide)
+    .sort((a, b) => (b.playedAt ?? b.importedAt) - (a.playedAt ?? a.importedAt))
+  sync.analyzedDone = 0
+  sync.analyzedTotal = pending.length
+  if (pending.length === 0) return
+  sync.phase = 'analyzing'
+  controller = new AbortController()
+  const provider = lazyProvider()
+  try {
+    for (const g of pending) {
+      if (controller.signal.aborted) break
+      sync.currentLabel = g.white + ' – ' + g.black
+      try {
+        const analyzed = await analyzePgn(g.pgn, {
+          provider,
+          depth: app.learner.settings.bulkDepth,
+          ...(g.learnerSide ? { learnerSide: g.learnerSide } : {}),
+          source: g.source,
+          ...(g.sourceId ? { sourceId: g.sourceId } : {}),
+          ...(g.url ? { url: g.url } : {}),
+          ...(g.precomputed ? { precomputed: g.precomputed } : {}),
+          ...(g.clockSeries ? { clockSeries: g.clockSeries } : {}),
+          ...(g.clockInitialSec !== undefined ? { clockInitialSec: g.clockInitialSec } : {}),
+          ...(g.clockIncrementSec !== undefined ? { clockIncrementSec: g.clockIncrementSec } : {}),
+          cache,
+          signal: controller.signal
+        })
+        storeAnalyzedGame(analyzed, g.learnerSide)
+        sync.analyzedDone++
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') break
+        // A broken engine stops the queue; a single bad game is skipped and reported.
+        if ((e as Error).name === 'EngineError') {
+          sync.error = 'sync.error.engine'
+          break
+        }
+        sync.error = 'sync.error.analysis'
+      }
+    }
+  } finally {
+    controller = null
+    sync.phase = 'idle'
+    sync.currentLabel = ''
+    await persistNow()
+  }
+}
+
+export function stopAnalysis(): void {
+  controller?.abort()
+}
+
+/** Called once after start-up: proactive sync when accounts are linked and data is stale. */
+export async function maybeAutoSync(now = Date.now()): Promise<void> {
+  const s = app.learner.settings
+  if (!s.autoSync || app.loadError) return
+  const hasAccount = !!(s.accounts.lichess || s.accounts.chesscom)
+  const last = app.learner.sync.lastSyncAt ?? 0
+  if (hasAccount && now - last > AUTO_SYNC_INTERVAL_MS) await syncNow(now)
+  else await analyzePending()
+}

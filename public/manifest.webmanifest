@@ -1,0 +1,10 @@
+{
+  "name": "Picidae — Entrenador de ajedrez",
+  "short_name": "Picidae",
+  "description": "Entrenador de ajedrez adaptativo, local y gratuito.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121618",
+  "theme_color": "#121618",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

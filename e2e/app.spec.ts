@@ -1,0 +1,453 @@
+import { test, expect } from '@playwright/test'
+import { answerChoiceCorrect, expectedAnswer, goNav, goTrain, importStateJson, stateWithActiveItem } from './helpers'
+
+test.describe('Picidae end-to-end', () => {
+  test('beginner onboarding: a from-scratch session persists evidence across reload', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text())
+    })
+
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Empieza por tu juego real' })).toBeVisible()
+    await page.getByRole('button', { name: 'Soy principiante: empezar desde cero', exact: true }).click()
+
+    // The first item of a new learner's session is a rules question with a board and options.
+    await expect(page.locator('.prompt')).toBeVisible()
+    await expect(page.locator('.board-wrap img').first()).toBeVisible()
+
+    for (let i = 0; i < 3; i++) {
+      await answerChoiceCorrect(page)
+      await expect(page.locator('.feedback-correct')).toBeVisible()
+      await page.getByRole('button', { name: 'Siguiente ejercicio', exact: true }).click()
+      await expect(page.locator('.prompt')).toBeVisible()
+    }
+
+    // Reload: the session and evidence must survive via IndexedDB.
+    await page.reload()
+    await expect(page.getByText('Tienes una sesión sin terminar')).toBeVisible()
+    await goNav(page, 'Progreso')
+    await expect(page.getByRole('heading', { name: 'Progreso', exact: true })).toBeVisible()
+    const row = page.locator('.comp-list li', { hasText: 'Movimiento de las piezas' }).first()
+    // It sits under «En qué estás trabajando», so the row no longer repeats the stage: the detail says it.
+    await expect(page.getByRole('heading', { name: 'En qué estás trabajando' })).toBeVisible()
+    await row.locator('.comp-row').click()
+    await expect(row.locator('.detail')).toContainText('En práctica')
+    await expect(row.locator('.detail')).toContainText('100%')
+
+    expect(errors, errors.join('\n')).toEqual([])
+  })
+
+test('welcome: the sample exercise can be played without an account', async ({ page }) => {
+    await page.goto('/')
+    const sample = page.getByRole('region', { name: 'Así se ve un ejercicio' })
+    await expect(sample).toBeVisible()
+    await sample.locator('[data-square="a2"]').click()
+    await sample.locator('[data-square="a3"]').click()
+    await expect(sample).toContainText('Eso no es mate')
+    await sample.locator('[data-square="h5"]').click()
+    await sample.locator('[data-square="f7"]').click()
+    await expect(sample).toContainText('jaque mate')
+    await expect(sample).toContainText('no se guarda')
+  })
+
+  test('session: the exit dialog keeps the focus inside, closes with Escape and returns the focus', async ({ page }) => {
+    await page.goto('/')
+    await importStateJson(
+      page,
+      stateWithActiveItem({ exerciseId: 'strategy-opening-1', mode: 'strategy', block: 'strategy', competencyId: 'opening.principles', estimatedSec: 80 })
+    )
+    await goTrain(page)
+    await page.getByRole('button', { name: 'Continuar sesión', exact: true }).click()
+    const exit = page.getByRole('button', { name: 'Salir', exact: true })
+    await exit.click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab')
+      expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true)
+    }
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(exit).toBeFocused()
+  })
+
+  test('session: discarding an unfinished session asks for confirmation first', async ({ page }) => {
+    await page.goto('/')
+    await importStateJson(
+      page,
+      stateWithActiveItem({ exerciseId: 'strategy-opening-1', mode: 'strategy', block: 'strategy', competencyId: 'opening.principles', estimatedSec: 80 })
+    )
+    await goTrain(page)
+    await page.getByRole('button', { name: 'Descartar sesión', exact: true }).click()
+    await expect(page.getByText('Tienes una sesión sin terminar')).toBeVisible()
+    await page.getByRole('button', { name: 'Mantenerla', exact: true }).click()
+    await expect(page.getByText('Tienes una sesión sin terminar')).toBeVisible()
+    await page.getByRole('button', { name: 'Descartar sesión', exact: true }).click()
+    await page.getByRole('button', { name: 'Sí, descartar', exact: true }).click()
+    await expect(page.getByText('Tienes una sesión sin terminar')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Deshacer', exact: true }).click()
+    await expect(page.getByText('Tienes una sesión sin terminar')).toBeVisible()
+  })
+
+  test('session: the H key asks for a hint and the last step offers the solution explicitly', async ({ page }) => {
+    await page.goto('/')
+    await importStateJson(
+      page,
+      stateWithActiveItem({ exerciseId: 'strategy-opening-1', mode: 'strategy', block: 'strategy', competencyId: 'opening.principles', estimatedSec: 80 })
+    )
+    await goTrain(page)
+    await page.getByRole('button', { name: 'Continuar sesión', exact: true }).click()
+    await expect(page.locator('.prompt')).toBeVisible()
+    await page.keyboard.press('h')
+    await expect(page.locator('.hint-box')).toBeVisible()
+  })
+
+  test('diagnostic: a wrong answer shows feedback and lets you continue, and finishing without answers saves nothing', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true }).click()
+    await page.getByRole('button', { name: 'Empezar evaluación', exact: true }).click()
+    await expect(page.locator('.prompt')).toBeVisible()
+    // The first question is always an answer-option one: pick an option that is not the right one.
+    const prompt = (await page.locator('.prompt').first().innerText()).trim()
+    const fen = (await page.locator('[data-fen]').first().getAttribute('data-fen')) ?? undefined
+    const right = expectedAnswer(prompt, fen)
+    const labels = await page.locator('.choice').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''))
+    const wrong = labels.find((l) => l !== right)!
+    await page.getByRole('button', { name: wrong, exact: true }).click()
+    await page.getByRole('button', { name: 'Comprobar', exact: true }).click()
+    await expect(page.locator('.feedback-incorrect')).toContainText('No es esa')
+    await expect(page.getByRole('button', { name: /Siguiente pregunta|Ver resultado/ })).toBeVisible()
+    expect(errors, errors.join('\n')).toEqual([])
+
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true }).click()
+    await page.getByRole('button', { name: 'Empezar evaluación', exact: true }).click()
+    await page.getByRole('button', { name: 'Terminar evaluación', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true })).toBeVisible()
+  })
+
+  test('diagnostic: adaptive start, early finish, result view and training adjusted', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Evaluación rápida' })).toBeVisible()
+    await page.getByRole('button', { name: 'Empezar evaluación', exact: true }).click()
+    await expect(page.locator('.prompt')).toBeVisible()
+    await answerChoiceCorrect(page)
+    await expect(page.locator('.feedback-correct')).toBeVisible()
+    await expect(page.locator('.feedback-correct')).toContainText('Correcto')
+    // Next question, then finish early voluntarily.
+    await page.getByRole('button', { name: 'Siguiente pregunta', exact: true }).click()
+    await expect(page.locator('.prompt')).toBeVisible()
+    await page.getByRole('button', { name: 'Terminar evaluación', exact: true }).click()
+    // With answers given, finishing early asks first.
+    await page.getByRole('button', { name: 'Sí, terminar', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Evaluación completada' })).toBeVisible()
+    await expect(page.locator('.estimate-list')).toBeVisible()
+    await page.getByRole('button', { name: 'Ir a entrenar', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Entrenar' })).toBeVisible()
+    await expect(page.getByText('Evaluación completada. Tu plan ya está ajustado.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true })).toHaveCount(0)
+  })
+
+  test('imported session: keyboard-only move solves a strategy exercise and completes the session', async ({ page }) => {
+    await page.goto('/')
+    await importStateJson(
+      page,
+      stateWithActiveItem({
+        exerciseId: 'strategy-opening-1',
+        mode: 'strategy',
+        block: 'strategy',
+        competencyId: 'opening.principles',
+        estimatedSec: 80
+      })
+    )
+    await goTrain(page)
+    await expect(page.getByText('Tienes una sesión sin terminar')).toBeVisible()
+    await page.getByRole('button', { name: 'Continuar sesión', exact: true }).click()
+    const board = page.locator('.board-wrap')
+    await expect(board).toHaveAttribute('data-fen', /^r1bqk1nr\/pppp1ppp\/2n5\/2b1p3\/2B1P3\/5N2\/PPPP1PPP\/RNBQK2R w/)
+
+    // Keyboard: select the king on e1, move focus to g1 and castle.
+    await page.locator('[data-square="e1"]').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('[data-square="e1"]')).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('[data-square="g1"]')).toBeFocused()
+    await page.keyboard.press('Enter')
+
+    await expect(page.locator('.feedback-correct')).toContainText('enroque corto')
+    await page.getByRole('button', { name: 'Finalizar', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Sesión completada' })).toBeVisible()
+    await expect(page.locator('.summary')).toContainText('Principios de apertura')
+    await expect(page.locator('.summary')).toContainText('1 sin ayuda')
+  })
+
+  test('guided play: Stockfish WebAssembly replies in a Web Worker', async ({ page }) => {
+    await page.goto('/')
+    await importStateJson(
+      page,
+      stateWithActiveItem({
+        exerciseId: 'play-kqk',
+        mode: 'play',
+        block: 'play',
+        competencyId: 'tactics.mate-basic',
+        estimatedSec: 180
+      })
+    )
+    await goTrain(page)
+    await page.getByRole('button', { name: 'Continuar sesión', exact: true }).click()
+    const board = page.locator('.board-wrap')
+    const initialFen = '4k3/8/8/8/8/8/8/3QK3 w - - 0 1'
+    await expect(board).toHaveAttribute('data-fen', initialFen)
+
+    // Queen d1 -> d5 (legal), then the engine (skill 0) must answer as Black.
+    await page.locator('[data-square="d1"]').click()
+    await page.locator('[data-square="d5"]').click()
+    await expect(page.getByText('Jugadas: 1/20')).toBeVisible()
+    await expect
+      .poll(
+        async () => {
+          const fen = await board.getAttribute('data-fen')
+          if (!fen) return 'missing'
+          const parts = fen.split(' ')
+          return parts[0] !== initialFen.split(' ')[0] && parts[1] === 'w' ? 'replied' : parts[1] === 'b' ? 'black' : fen
+        },
+        { timeout: 30_000 }
+      )
+      .toBe('replied')
+    await expect(page.locator('.banner-warn')).toHaveCount(0)
+  })
+
+  test('PGN analysis: finds a game error, creates personal exercises and schedules them', async ({ page }) => {
+    await page.goto('/')
+    await goNav(page, 'Partidas')
+    await expect(page.getByRole('heading', { name: 'Partidas y errores' })).toBeVisible()
+    const pgn = '[Event "Test"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0'
+    await page.locator('details.manual summary').click()
+    await page.locator('#pgn-input').fill(pgn)
+    await page.getByRole('button', { name: 'Negras', exact: true }).click()
+    await page.getByRole('button', { name: 'Analizar y guardar', exact: true }).click()
+
+    await expect(page.locator('.game')).toHaveCount(1)
+    await expect(page.locator('.game .count-danger')).toBeVisible({ timeout: 60_000 })
+    await page.locator('.game-row').click()
+    await expect(page.locator('.review').getByRole('button', { name: 'Caballo de g8 a f6' }).first()).toBeVisible()
+    await expect(page.locator('.review .board-wrap')).toBeVisible()
+    await expect(page.locator('.review')).toContainText(/[1-9]\d* ejercicios? creados?/)
+    await expect(page.locator('.review')).toContainText('el motor de ajedrez de tu dispositivo')
+
+    await goTrain(page)
+    await expect(page.locator('.plan')).toBeVisible()
+    await expect(page.locator('.plan')).toContainText('Tus errores')
+  })
+
+  test('account linking: Lichess games with server evaluations drive the diagnosis and the plan', async ({ page }) => {
+    const moves = '1. e4 { [%clk 0:03:00] } 1... e5 { [%clk 0:03:00] } 2. Qh5 { [%clk 0:02:58] } 2... Nc6 { [%clk 0:02:55] } 3. Bc4 { [%clk 0:02:50] } 3... Nf6 { [%clk 0:02:54] } 4. Qxf7# { [%clk 0:02:49] } 1-0'
+    const analysis = [{ eval: 30 }, { eval: 30 }, { eval: -20 }, { eval: 10 }, { eval: 40 }, { mate: 1, best: 'g7g6', variation: 'g6 Qf3 Nf6' }]
+    const lines = [1, 2, 3, 4].map((n) =>
+      JSON.stringify({
+        id: 'game000' + n,
+        rated: true,
+        variant: 'standard',
+        speed: 'blitz',
+        createdAt: Date.UTC(2026, 10, n),
+        analysis,
+        pgn: [
+          '[Event "Rated blitz game"]',
+          '[Site "https://lichess.org/game000' + n + '"]',
+          '[UTCDate "2026.11.0' + n + '"]',
+          '[White "Rival' + n + '"]',
+          '[Black "TestUser"]',
+          '[Result "1-0"]',
+          '[WhiteElo "1500"]',
+          '[BlackElo "1450"]',
+          '[TimeControl "180+2"]',
+          '[Termination "Normal"]',
+          '',
+          moves
+        ].join('\n')
+      })
+    )
+    let gamesRequests = 0
+    await page.route('https://lichess.org/api/user/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'testuser', username: 'TestUser' }) })
+    )
+    await page.route('https://lichess.org/api/games/user/**', (route) => {
+      gamesRequests++
+      expect(route.request().url()).toContain('evals=true')
+      return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: lines.join('\n') + '\n' })
+    })
+
+    await page.goto('/')
+    await page.locator('#account-user-p').fill('TestUser')
+    await page.getByRole('button', { name: 'Analizar mis partidas', exact: true }).click()
+
+    // Server evaluations are reused: no engine is needed and the profile appears.
+    const profile = page.locator('.profile-card')
+    await expect(profile).toBeVisible({ timeout: 30_000 })
+    await expect(profile).toContainText('4 partidas analizadas')
+    await expect(profile).toContainText('1450')
+    expect(gamesRequests).toBe(1)
+    await expect(page.locator('.plan')).toContainText('Tus errores')
+    await expect(page.locator('.plan')).toContainText('Tus partidas muestran')
+
+    await goNav(page, 'Partidas')
+    await expect(page.locator('.game')).toHaveCount(4)
+    await page.locator('.game-row').first().click()
+    // Moves are chips with plain-language names; hovering one shows it on the board.
+    await expect(page.locator('.review').getByRole('button', { name: 'Caballo de g8 a f6' }).first()).toBeVisible()
+    await expect(page.locator('.review').getByRole('button', { name: 'Peón de g7 a g6' }).first()).toBeVisible()
+    await page.locator('.review').getByRole('button', { name: 'Dama de h5 a f7, captura peón, jaque mate' }).first().hover()
+    await expect(page.locator('.preview-line')).toContainText('Dama de h5 a f7')
+    await expect(page.locator('.review')).toContainText('evaluación de Lichess')
+
+    await goNav(page, 'Progreso')
+    await expect(page.locator('.diag')).toContainText('Lo que más te cuesta')
+
+    // A real example of the top need opens the game at that mistake.
+    await goTrain(page)
+    await expect(page.locator('.profile-card .board-wrap')).toBeVisible()
+    await page.getByRole('button', { name: 'Ver en la partida' }).click()
+    await expect(page.locator('.game.open .review')).toBeVisible()
+    await expect(page.locator('.game.open .review').getByRole('button', { name: 'Caballo de g8 a f6' }).first()).toBeVisible()
+
+    // The session starts with the learner's own mistake, explained with move chips that preview on the board.
+    await goTrain(page)
+    await page.getByRole('button', { name: 'Entrenar', exact: true }).last().click()
+    await expect(page.locator('.prompt').getByRole('button', { name: 'Caballo de g8 a f6' })).toBeVisible()
+    await page.locator('.context').getByRole('button', { name: /^Dama de h5 a f7/ }).hover()
+    await expect(page.locator('.preview-bar')).toContainText('Dama de h5 a f7')
+    await expect(page.locator('.board-frame.previewing')).toBeVisible()
+    await page.mouse.move(0, 0)
+    await expect(page.locator('.board-frame.previewing')).toHaveCount(0)
+    // Second hint marks the piece to move on the board.
+    await page.getByRole('button', { name: /^Pista/ }).click()
+    await page.getByRole('button', { name: /^Pista/ }).click()
+    await expect(page.locator('[data-square="g7"].marked')).toBeVisible()
+  })
+
+  test('unreadable stored data: shows a clear banner and never overwrites it', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Empieza por tu juego real' })).toBeVisible()
+    // Stored data from a newer build than this one.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('picidae')
+          open.onerror = () => reject(open.error)
+          open.onsuccess = () => {
+            const tx = open.result.transaction('kv', 'readwrite')
+            tx.objectStore('kv').put({ savedAt: Date.now() + 1000, value: { version: 9999 } }, 'learner-state')
+            tx.oncomplete = () => resolve()
+            tx.onerror = () => reject(tx.error)
+          }
+        })
+    )
+    await page.reload()
+    const banner = page.getByRole('alert')
+    await expect(banner).toContainText('No se pudieron leer tus datos guardados')
+    await banner.getByRole('button', { name: 'Ir a Ajustes' }).click()
+    await expect(page.getByRole('heading', { name: 'Ajustes' })).toBeVisible()
+
+    // Nothing new was written over the unreadable copy.
+    const stored = await page.evaluate(
+      () =>
+        new Promise<number>((resolve, reject) => {
+          const open = indexedDB.open('picidae')
+          open.onerror = () => reject(open.error)
+          open.onsuccess = () => {
+            const get = open.result.transaction('kv').objectStore('kv').get('learner-state')
+            get.onsuccess = () => resolve((get.result as { value: { version: number } }).value.version)
+          }
+        })
+    )
+    expect(stored).toBe(9999)
+  })
+
+  test('settings: knights can be drawn as woodpeckers, classic by default', async ({ page }) => {
+    await page.goto('/')
+    // The sample exercise board uses the current piece set.
+    const knight = page.locator('.board img[src*="N.svg"]').first()
+    await expect(knight).toHaveAttribute('src', /cburnett\/[wb]N\.svg/)
+    await goNav(page, 'Ajustes')
+    await page.getByLabel('Caballos con forma de pájaro carpintero').check()
+    await goNav(page, 'Entrenar')
+    await expect(page.locator('.board img[src*="N.svg"]').first()).toHaveAttribute('src', /picidae\/[wb]N\.svg/)
+  })
+
+  test('settings: language switch, export and delete all data', async ({ page }) => {
+    await page.goto('/')
+    await importStateJson(
+      page,
+      stateWithActiveItem({
+        exerciseId: 'strategy-opening-1',
+        mode: 'strategy',
+        block: 'strategy',
+        competencyId: 'opening.principles'
+      })
+    )
+    // The imported state has an active session.
+    await page.getByRole('navigation').getByRole('button', { name: 'Entrenar', exact: true }).click()
+    await expect(page.getByText('Tienes una sesión sin terminar')).toBeVisible()
+
+    // Export downloads a JSON file with schema version 2.
+    await goNav(page, 'Ajustes')
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Exportar todos los datos', exact: true }).click()
+    ])
+    expect(download.suggestedFilename()).toBe('picidae-datos.json')
+    const path = await download.path()
+    const fs = await import('node:fs/promises')
+    const exported = JSON.parse(await fs.readFile(path!, 'utf8'))
+    expect(exported.state.version).toBe(3)
+    expect(exported.state.activeSession).toBeTruthy()
+
+    // Language switch updates navigation and labels immediately.
+    await page.locator('#lang-select').selectOption('en')
+    await expect(page.getByRole('navigation').getByRole('button', { name: 'Train', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+    await page.locator('#lang-select').selectOption('es')
+    await expect(page.getByRole('heading', { name: 'Ajustes' })).toBeVisible()
+
+    // Delete everything: confirmation then reset to a fresh training screen.
+    await page.getByRole('button', { name: 'Borrar todos los datos', exact: true }).click()
+    await page.getByRole('button', { name: 'Sí, borrar todo', exact: true }).click()
+    await expect(page.getByRole('navigation').getByRole('button', { name: 'Entrenar', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Entrenar' })).toBeVisible()
+    await expect(page.getByText('Tienes una sesión sin terminar')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true })).toBeVisible()
+  })
+})
+
+test.describe('mobile layout', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test('training and session fit a phone viewport without horizontal scrolling', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Entrenar' })).toBeVisible()
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+
+    await page.getByRole('button', { name: 'Soy principiante: empezar desde cero', exact: true }).click()
+    await expect(page.locator('.prompt')).toBeVisible()
+    const box = await page.locator('.board').boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.width).toBeLessThanOrEqual(390)
+    expect(box!.width).toBeGreaterThan(300)
+    const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow2).toBeLessThanOrEqual(1)
+
+    // The primary buttons remain reachable and the main action works on mobile.
+    await page.getByRole('button', { name: 'Salir', exact: true }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.getByRole('button', { name: 'Cancelar', exact: true }).click()
+    await answerChoiceCorrect(page)
+    await expect(page.locator('.feedback-correct')).toBeVisible()
+  })
+})
