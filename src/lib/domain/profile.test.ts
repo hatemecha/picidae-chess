@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assumedForRating, buildProfile, estimateRating, needWeights, placementFromGames } from './profile'
+import { assumedForRating, buildProfile, estimateRating, findStageSplit, needWeights, placementFromGames, recencyWeights } from './profile'
 import { buildSessionPlan } from './planner'
 import { createEmptyState } from './mastery'
 import { BASE_EXERCISES } from '../content'
@@ -113,5 +113,44 @@ describe('player profile', () => {
     expect(forkItems.length).toBeGreaterThanOrEqual(3)
     expect(plan.estimatedSec).toBeGreaterThan(20 * 60 * 0.7)
     expect(plan.estimatedSec).toBeLessThanOrEqual(20 * 60)
+  })
+})
+
+describe('profile over time', () => {
+  // game(i) is i hours before NOW: high i = older.
+  const old = [11, 10, 9, 8, 7, 6].map((i) => game(i, [err(20, 'tactics.fork', 'blunder'), err(24, 'tactics.fork', 'mistake')]))
+  const recent = [5, 4, 3, 2, 1, 0].map((i) => game(i, i % 2 ? [err(30, 'endgame.technique', 'mistake')] : []))
+
+  it('weighs recent games more', () => {
+    const chrono = [...old, ...recent]
+    const w = recencyWeights(chrono)
+    expect(w.get('g0')).toBeCloseTo(1, 3)
+    expect(w.get('g11')!).toBeLessThan(w.get('g5')!)
+    expect(recencyWeights(chrono, recent[0]!.playedAt).get('g11')!).toBeLessThan(w.get('g11')! * 0.3)
+  })
+
+  it('detects a change of level, marks the old problem as fixed and stops listing it as a need', () => {
+    const p = buildProfile([...old, ...recent])
+    expect(p.evolution?.detected).toBe(true)
+    expect(p.stageStart).toBe(recent[0]!.playedAt)
+    expect(p.evolution!.before.severePerGame).toBe(1)
+    expect(p.evolution!.now.severePerGame).toBe(0)
+    expect(p.evolution!.fixed).toEqual(['tactics.fork'])
+    expect(p.needs.some((n) => n.competencyId === 'tactics.fork')).toBe(false)
+    expect(p.needs[0]?.competencyId).toBe('endgame.technique')
+    expect(p.insights[0]!.key).toBe('insight.stageBetter')
+    expect(p.insights.some((i) => i.key === 'insight.fixed')).toBe(true)
+  })
+
+  it('without a clear change it only compares halves, and steady problems persist', () => {
+    const steady = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((i) => game(i, [err(20, 'tactics.pin', 'blunder')]))
+    expect(findStageSplit(steady)?.detected).toBe(false)
+    // Without a clear change the comparison uses halves, not the noisiest cut.
+    expect(findStageSplit(steady)?.index).toBe(Math.floor(steady.length / 2))
+    const p = buildProfile(steady)
+    expect(p.evolution?.detected).toBe(false)
+    expect(p.stageStart).toBeUndefined()
+    expect(p.evolution!.persistent).toEqual(['tactics.pin'])
+    expect(p.needs[0]!.competencyId).toBe('tactics.pin')
   })
 })

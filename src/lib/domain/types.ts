@@ -295,7 +295,12 @@ export interface GameRecord {
   precomputed?: PrecomputedEval[]
   /** Game evidence marks applied to competencies, so re-analysis can undo them. */
   evidenceApplied?: { competencyId: string; positive: boolean }[]
+  /** The learner's own explanation of key mistakes, asked after an assessment game. */
+  reflections?: { ply: number; reason: GameReflection }[]
 }
+
+/** Why the learner thinks a key move went wrong (answered after an assessment game). */
+export type GameReflection = 'overlook' | 'rush' | 'miscalc' | 'noplan' | 'greed'
 
 export interface AnalyzedError {
   ply: number
@@ -355,6 +360,18 @@ export interface Settings {
   autoSync: boolean
   /** Stockfish depth for background analysis of many games. */
   bulkDepth: number
+  /** Optional written report by a language model, with the learner's own key. Off when absent. */
+  coach?: CoachSettings
+}
+
+export interface CoachSettings {
+  /** 'manual': the learner copies the prompt into any assistant and pastes the answer back; nothing is sent. */
+  provider: 'manual' | 'opencode' | 'anthropic' | 'openai'
+  /** Stored only on this device and never included in exports. */
+  apiKey: string
+  model: string
+  /** OpenAI-compatible endpoint base (for example https://api.openai.com/v1). */
+  baseUrl: string
 }
 
 /** Placement derived from rated games (or the diagnostic): skips introductions the player does not need. */
@@ -392,6 +409,8 @@ export interface LearnerState {
   activeSession?: ActiveSessionState
   placement?: Placement
   sync: SyncState
+  /** Last written report from the optional language model. */
+  coachReport?: { text: string; at: number; model: string; cost?: number }
 }
 
 export interface ActiveSessionState {

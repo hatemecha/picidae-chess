@@ -130,11 +130,45 @@ Es la fuente principal de adaptación cuando el jugador vincula una cuenta o imp
 - *Ventaja no convertida:* la serie de evaluación del jugador supera +300 cp desde la jugada 6 y la partida no se gana → +2 a «Técnica y conversión».
 - *Apertura que sale mal:* en aperturas jugadas ≥ 3 veces con el mismo color, evaluación media tras la jugada 12 ≤ −0,8 → suma a «Principios de apertura».
 
-**Necesidad.** perGame = peso / partidas analizadas; score = perGame / máximo (0..1). Confianza: alta si aparece en ≥ 4 partidas de ≥ 10, media si en ≥ 2, baja en otro caso. Se requieren ≥ 3 partidas analizadas. Las necesidades de confianza baja se muestran como «Indicio» pero **no mueven el plan**. Para el planificador, las necesidades se renormalizan solo entre competencias entrenables con ejercicios (una necesidad de reloj dominante no debe ocultar la táctica que falla).
+**Recencia y etapas.** Las partidas nuevas pesan más: el peso de una partida se reduce a la mitad cada 10 partidas (`RECENCY_HALF_LIFE_GAMES`) y cada 120 días (`RECENCY_HALF_LIFE_DAYS`) antes de la más reciente (no antes de hoy, para que una pausa no borre el historial). Con ≥ 10 partidas analizadas se busca un **cambio de nivel**: el corte (≥ 5 partidas a cada lado) con mayor estadístico t de dos muestras sobre la gravedad de errores por partida. Cuenta como cambio si t ≥ 2,5 y las medias difieren ≥ 30 %. Si lo hay, las partidas anteriores valen además un 25 % (`BEFORE_STAGE_WEIGHT`) y las cifras que se citan en frases (reloj, conversión, aperturas) se calculan solo con la etapa actual. Si no lo hay, se comparan la mitad antigua y la reciente sin cambiar los pesos. Por competencia (gravedad ponderada por partida en cada etapa, umbral `FREQUENT_RATE` = 0,4): **corregida** si era frecuente antes (≥ 3 partidas) y ahora vale ≤ 35 % de lo anterior; **persistente** si es frecuente en las dos y ahora vale ≥ 60 %; **nueva** si es frecuente ahora (≥ 2 partidas) y antes valía ≤ 35 %. Las corregidas no se listan como necesidad.
+
+**Necesidad.** perGame = peso ponderado por recencia / suma de pesos; score = perGame / máximo (0..1). Confianza por número efectivo de partidas (suma de pesos de las partidas donde aparece): alta si ≥ 3 con una suma total ≥ 6, media si ≥ 1,2, baja en otro caso. Se requieren ≥ 3 partidas analizadas. Las necesidades de confianza baja se muestran como «Indicio» pero **no mueven el plan**. Para el planificador, las necesidades se renormalizan solo entre competencias entrenables con ejercicios (una necesidad de reloj dominante no debe ocultar la táctica que falla).
 
 **Observaciones.** Frases deterministas con sus números: necesidad principal, jugadas precipitadas (≥ 2), apuro de tiempo (≥ 2 y ≥ 25 % de los errores serios con reloj), derrotas por tiempo (≥ 2), conversión (≥ 3 partidas ganadoras y ≥ 30 % sin convertir), fase dominante (≥ 50 % del peso), apertura problemática.
 
 **Ubicación por nivel.** Con ≥ 3 partidas puntuadas, el nivel es la mediana de las últimas 20 del ritmo con más peso (se prefieren ritmos lentos salvo que uno rápido tenga claramente más partidas). Chess.com se convierte a escala Lichess sumando `clamp(300 − 0,2 × (r − 1200), 100, 300)` (aproximación a comparativas públicas, no una tabla oficial). Cada competencia tiene un rating típico de dominio (`TYPICAL_RATING`); si el nivel lo supera en 200 puntos, la competencia y sus prerrequisitos se marcan como **asumidos**: cuentan como satisfechos para desbloquear el grafo, valen 0,6 en debilidad y no se introducen desde cero. Siguen entrenándose si tus partidas muestran errores en ellos.
+
+### Tendencias de juego (`src/lib/domain/style.ts`)
+
+Se leen de las partidas reales de la etapa actual y de todas las partidas de evaluación (tienen tiempos exactos y las respuestas del jugador). Son tendencias observadas, no diagnósticos psicológicos; cada una exige un mínimo de evidencia y guarda las jugadas que la muestran. Las primeras 5 jugadas propias se excluyen de las comparaciones de tiempo; «error serio» = error o error grave; «igualada» = |eval| ≤ 1,2; «ventaja/desventaja clara» = ≥ 2,5 (hasta 15).
+
+| Tendencia | Regla | Mínimo |
+|---|---|---|
+| Impulsivo | errores serios jugados en ≤ max(2 s, 35 % de la mediana de la partida) con > 30 % del reloj; ≥ 40 % de los errores y ≥ 1,4 × la proporción de jugadas así de rápidas | 4 errores, 60 jugadas con tiempo |
+| Apuro de tiempo | ≥ 35 % de los errores serios con reloj en apuro | 3 errores |
+| Error en cadena | tasa de errores serios en las 6 jugadas tras el primero ≥ 1,6 × la del resto de la partida (≤ 0,7 × → punto fuerte) | 5 partidas, 30 jugadas |
+| Tras perder | gravedad media en partidas empezadas < 1 h después de una derrota ≥ 1,4 × y +1 frente a las demás | 4 y 4 partidas |
+| Ceguera ante amenazas | ≥ 40 % de los errores serios con defensa omitida o en amenazas/defensa | 5 errores |
+| Capturas sin comprobar | ≥ 35 % de los errores serios son capturas y ≥ 1,5 × la tasa de capturas | 5 errores |
+| Relajarse ganando / precipitarse perdiendo | tasa de errores serios con ventaja (o desventaja) clara ≥ 1,5 × la de posiciones igualadas | 40 y 40 jugadas, 3 errores |
+| Abandonos prematuros | abandonos con evaluación final > −3 | 2 partidas |
+| Rey en el centro / dama temprana | sin enroque en 12 jugadas en ≥ 40 % de las partidas (y ≥ 2 errores así) / dama en las 4 primeras en ≥ 35 % | 6 partidas de ≥ 15 jugadas |
+| Irregular | ≥ 30 % de partidas limpias y ≥ 30 % con ≥ 2 errores graves | 8 partidas |
+| Lo que dijiste | la causa más repetida en las preguntas tras las partidas de evaluación | 2 respuestas |
+
+Puntos fuertes: recuperarse de los errores, convertir ventajas (≥ 75 % de ≥ 4) y salvar posiciones malas (≥ 35 % de ≥ 4). Las tendencias de riesgo con competencias asociadas suman peso en el planificador (0,4 con confianza media, 0,6 alta; se toma el máximo con la necesidad de partidas) y añaden su motivo a «¿Por qué esta sesión?». Durante la sesión se muestra una rutina breve para la tendencia de mayor riesgo (impulsivo, amenazas o capturas), y tras un fallo un recordatorio si hay errores en cadena.
+
+### Partida de evaluación: preguntas y resumen
+
+Al terminar, se pregunta por los errores serios más costosos (hasta 3, en orden de partida): «¿Qué pasó?» con cinco causas (no vi lo del rival, jugué rápido, calculé mal, sin plan, quise ganar material), «No lo sé» o saltar. La respuesta se guarda en la partida y alimenta «Lo que dijiste». El resumen muestra el tiempo de cada jugada (errores serios en rojo) y solo frases respaldadas por la partida: ritmo mediano, errores rápidos (≤ 0,6 × la mediana) o lentos (≥ 1,5 ×), aceleración tras el primer error, ventaja desaprovechada (≥ +3) y la causa más repetida.
+
+### Siguiente paso recomendado (`src/lib/domain/home.ts`)
+
+Por orden: terminar la sesión o la partida a medias; tras una derrota de hace < 2 h, si hay errores en cadena o tras perder, una sesión corta; si nunca jugaste una partida de evaluación, jugarla; si el plan trae errores de tus partidas, entrenar; si hace > 14 días de la última partida de evaluación, otra; si no, entrenar.
+
+### Informe escrito opcional (`src/lib/coachLlm.ts`)
+
+Desactivado por defecto. Un modelo de lenguaje redacta el perfil como un informe de entrenador, de dos formas: **copiar y pegar** (por defecto al activarlo; Picidae copia instrucciones y datos, el usuario los pega en la IA que ya use, por ejemplo OpenCode con una suscripción Go, y pega la respuesta; la app no se conecta a nada) o **llamada directa** con una clave de API propia: **OpenCode Console** (pago por consumo, `/inference/openai/v1/chat/completions`; como no acepta llamadas del navegador, va por un reenvío del servidor local de Vite en `/opencode-api`, que solo existe con `npm run dev` y `npm run preview`, y que quita origen, referer y cookies), Anthropic, o un proveedor compatible con OpenAI que acepte llamadas desde el navegador, como OpenRouter. La suscripción OpenCode Go está pensada para agentes de programación y su endpoint tampoco acepta el navegador; con Go, usar «copiar y pegar» en OpenCode. Solo se envían estadísticas agregadas: cifras, conceptos, tendencias, nombres de apertura y causas declaradas. Nunca usuarios, rivales, enlaces, identificadores ni PGN; Ajustes muestra el JSON exacto. La clave se guarda solo en el dispositivo y se excluye de la exportación. El informe no decide nada: el plan sigue saliendo de las reglas deterministas, y la interfaz avisa de que, si discrepan, mandan los datos.
 
 ## 7. Prioridad y elección de foco
 
@@ -239,7 +273,7 @@ Cada error guarda:
 - mejor jugada en SAN, PV;
 - explicación bilingüe construida con plantilla: gravedad + porcentaje de probabilidad perdida; aviso de ocasión ganadora o defensa omitida; consecuencia directa si la jugada permite mate inmediato o captura material clara (búsqueda determinista de mate en 1 y de captura ventajosa); mejor jugada; concepto probable; aviso de baja confianza; variante de referencia en SAN.
 
-No se usa ningún LLM. Si no hay consecuencia simple detectable, no se inventa: se muestra la variante.
+Ninguna explicación de jugada usa un LLM. Si no hay consecuencia simple detectable, no se inventa: se muestra la variante.
 
 ### Conversión a ejercicio personal
 

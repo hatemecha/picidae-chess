@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   chesscomGamesToRecords,
   chesscomToLichess,
+  openingNameFromEcoUrl,
   cleanPgn,
   extractClocks,
   extractPgnEvals,
@@ -171,5 +172,19 @@ describe('Lichess and Chess.com API parsing', () => {
     expect(recs[0]!.source).toBe('chess.com')
     expect(recs[0]!.rated).toBe(true)
     expect(recs[0]!.playedAt).toBe(1_780_000_000_000)
+  })
+})
+
+describe('Chess.com opening names', () => {
+  it('turns the ECOUrl slug into a readable name with the family before the colon', () => {
+    const u = (s: string) => 'https://www.chess.com/openings/' + s
+    expect(openingNameFromEcoUrl(u('Queens-Pawn-Opening-Horwitz-Defense'))).toBe("Queen's Pawn Opening: Horwitz Defense")
+    expect(openingNameFromEcoUrl(u('Alekhines-Defense-Scandinavian-Variation-3.exd5'))).toBe("Alekhine's Defense: Scandinavian Variation")
+    expect(openingNameFromEcoUrl(u('Kings-Pawn-Opening-1...e5'))).toBe("King's Pawn Opening")
+    expect(openingNameFromEcoUrl(u('Modern-Defense-with-1-e4-2.d4-Bg7-3.Nf3'))).toBe('Modern Defense')
+    expect(openingNameFromEcoUrl(u('Ruy-Lopez-Opening-Birds-Defense-4.Nxd4-exd4-5.Bc4'))).toBe("Ruy Lopez Opening: Bird's Defense")
+    expect(openingNameFromEcoUrl(u('Van-t-Kruijs-Opening-1...Nf6'))).toBe("Van 't Kruijs Opening")
+    expect(openingNameFromEcoUrl('https://evil.test/openings/X')).toBeUndefined()
+    expect(openingNameFromEcoUrl(undefined)).toBeUndefined()
   })
 })

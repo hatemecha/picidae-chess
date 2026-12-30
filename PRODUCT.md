@@ -16,7 +16,7 @@ Entrenador de ajedrez adaptativo, gratuito, de código abierto y local-first. Co
 
 ## Positioning
 
-Entrena con TUS errores de TUS partidas (importadas de Lichess o Chess.com), con repaso espaciado y explicaciones deterministas (sin LLM), todo en el navegador: sin cuenta, sin servidor, sin pagos. Stockfish corre en un Web Worker en el dispositivo.
+Entrena con TUS errores de TUS partidas (importadas de Lichess o Chess.com), con repaso espaciado, un perfil de cómo juegas y explicaciones deterministas, todo en el navegador: sin cuenta, sin servidor, sin pagos. Stockfish corre en un Web Worker en el dispositivo.
 
 ## Operating Context
 
@@ -25,7 +25,7 @@ PWA offline que guarda todo en IndexedDB del dispositivo. Descarga partidas púb
 ## Capabilities and Constraints
 
 - Idiomas: español (principal) e inglés, con paridad obligatoria de textos.
-- Sin backend, sin cuentas, sin pagos, sin telemetría, sin LLM.
+- Sin backend, sin cuentas, sin pagos, sin telemetría. Diagnóstico, plan y explicaciones sin LLM; un único uso opcional (informe escrito con la clave del propio usuario, desactivado por defecto, solo estadísticas agregadas).
 - Debe seguir funcionando: tablero accesible con teclado, Stockfish en Worker, FSRS, ciclos Woodpecker, ejercicios personales, exportar/importar/borrar datos.
 - Licencia GPL-3.0-or-later; piezas cburnett (GPLv2+); puzzles de Lichess CC0.
 - Nombre de la app, icono y manifiesto: provisionales (ver Brand Commitments).
@@ -43,7 +43,7 @@ Nombre «Picidae» (familia científica de los pájaros carpinteros; alude al m�
 1. Tus errores reales son el material de entrenamiento.
 2. Todo se entiende sin saber notación: cada jugada mencionada se puede ver en el tablero.
 3. Honestidad sobre la mejora: se mide la práctica y se dice lo que no se puede demostrar.
-4. Local y libre: nada sale del dispositivo salvo la descarga de partidas públicas que el usuario pide.
+4. Local y libre: nada sale del dispositivo salvo la descarga de partidas públicas que el usuario pide y, si lo activa, las estadísticas del informe opcional con IA.
 5. Sin adornos que no informan: sin gamificación ni datos o botones de relleno.
 
 ## Accessibility & Inclusion

@@ -8,6 +8,7 @@
   import { MIN_GAMES_FOR_NEEDS, type NeedEvidence } from '../domain/profile'
   import type { CompetencyState, MasteryStage } from '../domain/types'
   import { compDomainClass, compTitle, insightText, needEvidenceText } from '../profileText'
+  import PlayerStyle from '../components/PlayerStyle.svelte'
 
   const BASE_COMP: Record<string, string> = Object.fromEntries(BASE_EXERCISES.map((e) => [e.id, e.competencyId]))
   const TREND_MIN_GAMES = 10
@@ -98,8 +99,8 @@
       .sort((x, y) => Number(isNeed(y)) - Number(isNeed(x)) || (y.need?.score ?? 0) - (x.need?.score ?? 0) || y.due - x.due)
   )
   const mastered = $derived(allRows.filter((r) => (r.stage === 'learned' || r.stage === 'consolidated') && !working.includes(r)))
-  // The top need and the phase split already have their own sections here.
-  const insights = $derived(profile.insights.filter((i) => i.key !== 'insight.topNeed' && i.key !== 'insight.phase'))
+  // The top need, the phase split and the before/now comparison already have their own sections here.
+  const insights = $derived(profile.insights.filter((i) => !['insight.topNeed', 'insight.phase', 'insight.stageBetter', 'insight.stageWorse', 'insight.fixed'].includes(i.key)))
   const needMax = $derived(Math.max(0.0001, ...profile.needs.map((n) => n.score)))
   const phaseTotal = $derived(profile.phase.opening + profile.phase.middlegame + profile.phase.endgame)
   const dueTotal = $derived(allRows.reduce((n, r) => n + r.due, 0))
@@ -250,6 +251,10 @@
   </li>
 {/snippet}
 
+<div class="stack profile-top">
+  <PlayerStyle />
+</div>
+
 {#if profile.gamesAnalyzed > 0}
   <section class="card diag" aria-labelledby="diag-title">
     <h2 id="diag-title">{t('progress.gamesTitle')}</h2>
@@ -399,6 +404,7 @@
   <button class="btn btn-ghost" type="button" onclick={() => setView('diagnosis')}>{t('progress.redoDiagnostic')}</button>
 </div>
 <style>
+  .profile-top { margin-bottom: 22px; }
   .diag {
     margin-bottom: 26px;
     padding: 22px;

@@ -28,8 +28,8 @@ test.describe('Picidae end-to-end', () => {
     // Reload: the session and evidence must survive via IndexedDB.
     await page.reload()
     await expect(page.getByText('Tienes una sesión sin terminar')).toBeVisible()
-    await goNav(page, 'Progreso')
-    await expect(page.getByRole('heading', { name: 'Progreso', exact: true })).toBeVisible()
+    await goNav(page, 'Perfil')
+    await expect(page.getByRole('heading', { name: 'Tu perfil de jugador', exact: true })).toBeVisible()
     const row = page.locator('.comp-list li', { hasText: 'Movimiento de las piezas' }).first()
     // It sits under «En qué estás trabajando», so the row no longer repeats the stage: the detail says it.
     await expect(page.getByRole('heading', { name: 'En qué estás trabajando' })).toBeVisible()
@@ -200,7 +200,7 @@ test.describe('Picidae end-to-end', () => {
     // Enter on the option just clicked checks the answer.
     await page.keyboard.press('Enter')
     await expect(page.locator('.feedback-correct')).toBeVisible()
-    await goNav(page, 'Progreso')
+    await goNav(page, 'Perfil')
     await goNav(page, 'Entrenar')
     await expect(page.getByText('Tienes una evaluación a medias')).toBeVisible()
     await page.getByRole('button', { name: 'Continuar evaluación', exact: true }).click()
@@ -269,16 +269,35 @@ test.describe('Picidae end-to-end', () => {
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await button('Evaluación rápida (5 min)').click()
     await button('Partida de evaluación').click()
-    await button('Blancas').click()
+    await button('Jugar con blancas').click()
     for (const sq of ['e2', 'e4']) await page.locator('[data-square="' + sq + '"]').click()
-    await expect(button('Terminar y analizar')).toBeVisible()
+    // Finishing early is a quiet secondary action, never the main call to action.
+    await expect(button('Terminar aquí y analizar')).toBeVisible()
+    await expect(page.locator('.match .btn-primary')).toHaveCount(0)
+    await expect(page.getByText('Te toca')).toBeVisible({ timeout: 20000 })
     const fen = await page.locator('[data-fen]').getAttribute('data-fen')
     await button('Pausar y salir').click()
     await page.reload()
+    // The home screen offers to resume the game in the same place as starting one.
     await button('Continuar partida de evaluación').click()
     await expect(page.locator('[data-fen]')).toHaveAttribute('data-fen', fen!)
     for (const sq of ['g1', 'f3']) await page.locator('[data-square="' + sq + '"]').click()
-    await button('Terminar y analizar').click()
+    await expect(page.getByText('Te toca')).toBeVisible({ timeout: 20000 })
+    await button('Terminar aquí y analizar').click()
+    await button('Seguir jugando').click()
+    await expect(button('Sí, terminar y analizar')).toHaveCount(0)
+    await button('Terminar aquí y analizar').click()
+    await button('Sí, terminar y analizar').click()
+    // The review stays on this screen: questions on key mistakes (if any), then the summary.
+    const summary = page.locator('.summary')
+    for (let i = 0; i < 4 && !(await summary.isVisible()); i++) {
+      const skip = button('Saltar las preguntas')
+      if (await skip.isVisible().catch(() => false)) await skip.click()
+      else await page.waitForTimeout(1000)
+    }
+    await expect(summary).toContainText('Lo que noté', { timeout: 40000 })
+    await expect(button('Jugar otra partida')).toBeVisible()
+    await button('Ver la partida completa').click()
     const review = page.locator('.game.open .review')
     await expect(review).toContainText('Tiempo de jugada', { timeout: 40000 })
     if (await button('Mi jugada anterior').isEnabled()) await button('Mi jugada anterior').click()
@@ -423,11 +442,10 @@ test.describe('Picidae end-to-end', () => {
     await page.locator('#account-user-p').fill('TestUser')
     await page.getByRole('button', { name: 'Analizar mis partidas', exact: true }).click()
 
-    // Server evaluations are reused: no engine is needed and the profile appears.
-    const profile = page.locator('.profile-card')
-    await expect(profile).toBeVisible({ timeout: 30_000 })
-    await expect(profile).toContainText('4 partidas analizadas')
-    await expect(profile).toContainText('1450')
+    // Server evaluations are reused: no engine is needed and the profile door names the top need.
+    const door = page.locator('[data-door="profile"]')
+    await expect(door).toContainText('Lo que más te cuesta ahora', { timeout: 30_000 })
+    await expect(page.locator('[data-door="assessment"]')).toContainText('Recomendado ahora')
     expect(gamesRequests).toBe(1)
     await expect(page.locator('.plan')).toContainText('Tus errores')
     await expect(page.locator('.plan')).toContainText('Tus partidas muestran')
@@ -442,13 +460,13 @@ test.describe('Picidae end-to-end', () => {
     await expect(page.locator('.preview-line')).toContainText('Dama de h5 a f7')
     await expect(page.locator('.review')).toContainText('evaluación de Lichess')
 
-    await goNav(page, 'Progreso')
+    await goNav(page, 'Perfil')
     await expect(page.locator('.diag')).toContainText('Lo que más te cuesta')
+    await expect(page.locator('.diag')).toContainText('4 partidas')
+    await expect(page.locator('.diag')).toContainText('1450')
 
     // A real example of the top need opens the game at that mistake.
-    await goTrain(page)
-    await expect(page.locator('.profile-card .board-wrap')).toBeVisible()
-    await page.getByRole('button', { name: 'Ver en la partida' }).click()
+    await page.locator('.diag').getByRole('button', { name: 'Ver ejemplo' }).first().click()
     await expect(page.locator('.game.open .review')).toBeVisible()
     await expect(page.locator('.game.open .review').getByRole('button', { name: 'Caballo de g8 a f6' }).first()).toBeVisible()
 

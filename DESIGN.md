@@ -175,7 +175,8 @@ Radios contenidos: 3 px (`--radius-xs`) para barras, medidores y marcas pequeña
 - **Tarjeta:** superficie con borde de 1 px y 22 px de relleno; no se anidan.
 - **Piezas:** juego vectorial propio sobre una cuadrícula de 80 unidades. Base curva compartida, contorno oscuro y sombreado sutil en marfil y grafito. Los caballos opcionales y la marca usan un picamaderos de cresta roja, franja facial contrastada y pico largo.
 - **Movimiento:** las jugadas consecutivas se deslizan en 155–270 ms según la distancia. El arrastre no repite el recorrido. El movimiento reducido del sistema o de la aplicación evita el desplazamiento.
-- **Inicio:** tablero de prueba y acceso al análisis en dos columnas equilibradas. En móvil aparecen primero el acceso y las opciones sin cuenta.
+- **Inicio:** sin datos, tablero de prueba y acceso al análisis en dos columnas equilibradas (en móvil, primero el acceso y las opciones sin cuenta). Con datos, tres puertas fijas del mismo tamaño (partida de evaluación, entrenamiento de hoy, perfil de jugador): cada una es un único botón con título, descripción y estado. La recomendada lleva borde verde y su motivo en una frase; debajo, el plan con la duración y las opciones secundarias.
+- **Rutina en sesión:** una línea breve con filete ámbar a la izquierda (atención), solo cuando el perfil detecta una tendencia de riesgo.
 - **Ficha de jugada:** icono de pieza + descripción corta («captura f7, mate»), con nombre accesible completo; al pasar el puntero o enfocarla previsualiza la jugada en el tablero con marco azul; al pulsarla se fija hasta «Volver a la posición».
 - **Tablero:** casillas accesibles con teclado (una sola parada de Tab, flechas y Enter), flechas rojo/verde/azul con leyenda, casilla de última jugada en amarillo y pista 2 marcada en ámbar.
 - **Retroalimentación:** tarjeta con icono SVG (no unicode) y color según el resultado; la solución se recorre paso a paso.

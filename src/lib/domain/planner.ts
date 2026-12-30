@@ -154,6 +154,8 @@ function byDistance(list: Exercise[], target: number): Exercise[] {
 export interface PlanOptions {
   /** Normalised game needs. Computed from state.games when omitted. */
   gameNeeds?: ReadonlyMap<string, number>
+  /** Extra lines for «¿Por qué esta sesión?» (playing tendencies that shaped the weights). */
+  notes?: SessionPlan['rationale']
 }
 
 export function buildSessionPlan(
@@ -203,6 +205,7 @@ export function buildSessionPlan(
   if (state.placement) {
     rationale.push({ key: 'rationale.placement', params: { rating: state.placement.rating, count: state.placement.assumed.length } })
   }
+  for (const note of options.notes ?? []) rationale.push(note)
 
   // 1. Personal errors from the learner's own games (highest priority; more with longer sessions).
   const repetitions = new Map<string, Set<string>>()

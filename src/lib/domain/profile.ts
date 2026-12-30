@@ -114,6 +114,10 @@ export interface PlayerProfile {
   trend: { at: number; severe: number; gameId: string }[]
   needs: NeedEvidence[]
   insights: Insight[]
+  /** Before/now comparison when there are enough analysed games. */
+  evolution?: Evolution
+  /** First game of the current stage when the games show a clear change of level. */
+  stageStart?: number
 }
 
 function median(values: number[]): number {
@@ -191,11 +195,158 @@ function learnerEval(g: GameRecord, ply: number): number | null {
   return g.learnerSide === 'w' ? v : -v
 }
 
+/**
+ * Recency: newer games count more. Weight halves every RECENCY_HALF_LIFE_GAMES games and every
+ * RECENCY_HALF_LIFE_DAYS days before the newest game (not before today, so a break does not erase
+ * the history). Games from before a detected change of level count BEFORE_STAGE_WEIGHT as much.
+ */
+export const RECENCY_HALF_LIFE_GAMES = 10
+export const RECENCY_HALF_LIFE_DAYS = 120
+export const BEFORE_STAGE_WEIGHT = 0.25
+export const MIN_GAMES_PER_STAGE = 5
+export const MIN_GAMES_FOR_EVOLUTION = 10
+/** Weighted errors per game (blunder 3, mistake 2, inaccuracy 1) that make a competency count as frequent in a stage. */
+export const FREQUENT_RATE = 0.4
+
+export interface StageStats {
+  from: number
+  to: number
+  games: number
+  /** Blunders + missed wins per game. */
+  severePerGame: number
+  /** Median reported rating of the stage, when the games carry it. */
+  rating: number | null
+}
+
+export interface Evolution {
+  /** True when the games show a clear change of level; false when the history is only split in halves to compare. */
+  detected: boolean
+  /** Date of the first game of the current stage. */
+  splitAt: number
+  before: StageStats
+  now: StageStats
+  /** Frequent before and almost gone now. */
+  fixed: string[]
+  /** Frequent in both stages. */
+  persistent: string[]
+  /** Frequent now and rare before. */
+  emerging: string[]
+}
+
+function gameAt(g: GameRecord): number {
+  return g.playedAt ?? g.importedAt
+}
+
+function errorScore(g: GameRecord): number {
+  return learnerErrors(g).reduce((s, e) => s + SEVERITY_WEIGHT[e.classification] + (e.missedWin ? 1 : 0), 0)
+}
+
+function severeCount(g: GameRecord): number {
+  return learnerErrors(g).filter((e) => e.classification === 'blunder' || e.missedWin).length
+}
+
+function mean(v: number[]): number {
+  return v.length ? v.reduce((s, x) => s + x, 0) / v.length : 0
+}
+
+/**
+ * Change point in the chronological error score: the split (at least MIN_GAMES_PER_STAGE games on
+ * each side) with the largest two-sample t statistic. It counts as a change of level when t ≥ 2.5
+ * and the means differ by at least 30 %.
+ */
+export function findStageSplit(chrono: GameRecord[]): { index: number; detected: boolean } | null {
+  const n = chrono.length
+  if (n < MIN_GAMES_FOR_EVOLUTION) return null
+  const v = chrono.map(errorScore)
+  let best = { index: Math.floor(n / 2), t: 0, rel: 0 }
+  for (let k = MIN_GAMES_PER_STAGE; k <= n - MIN_GAMES_PER_STAGE; k++) {
+    const a = v.slice(0, k)
+    const b = v.slice(k)
+    const ma = mean(a)
+    const mb = mean(b)
+    const ss = a.reduce((s, x) => s + (x - ma) ** 2, 0) + b.reduce((s, x) => s + (x - mb) ** 2, 0)
+    const se = Math.sqrt((ss / (n - 2)) * (1 / a.length + 1 / b.length))
+    const diff = Math.abs(ma - mb)
+    const t = se > 0 ? diff / se : diff > 0 ? Infinity : 0
+    if (t > best.t) best = { index: k, t, rel: diff / Math.max(ma, mb, 0.0001) }
+  }
+  // Without a clear change, compare the older and the newer half (the best cut would exaggerate noise).
+  return best.t >= 2.5 && best.rel >= 0.3 ? { index: best.index, detected: true } : { index: Math.floor(n / 2), detected: false }
+}
+
+function stageStats(games: GameRecord[]): StageStats {
+  const elos = games.flatMap((g) => (g.learnerElo ? [g.learnerElo] : []))
+  return {
+    from: gameAt(games[0]!),
+    to: gameAt(games[games.length - 1]!),
+    games: games.length,
+    severePerGame: round(mean(games.map(severeCount)), 2),
+    rating: elos.length >= 3 ? median(elos) : null
+  }
+}
+
+function competencyRates(games: GameRecord[]): Map<string, { rate: number; games: number }> {
+  const m = new Map<string, { sum: number; games: Set<string> }>()
+  for (const g of games) {
+    for (const e of learnerErrors(g)) {
+      const r = m.get(e.competenceId) ?? { sum: 0, games: new Set<string>() }
+      const w = SEVERITY_WEIGHT[e.classification] + (e.missedWin ? 1 : 0)
+      r.sum += e.competenceConfidence === 'low' ? w * 0.5 : w
+      r.games.add(g.id)
+      m.set(e.competenceId, r)
+    }
+  }
+  return new Map([...m].map(([id, r]) => [id, { rate: r.sum / games.length, games: r.games.size }]))
+}
+
+/** Compares the stage before the change (or the older half) with the current one. */
+export function buildEvolution(chrono: GameRecord[]): Evolution | undefined {
+  const split = findStageSplit(chrono)
+  if (!split) return undefined
+  const before = chrono.slice(0, split.index)
+  const now = chrono.slice(split.index)
+  const rb = competencyRates(before)
+  const rn = competencyRates(now)
+  const fixed: string[] = []
+  const persistent: string[] = []
+  const emerging: string[] = []
+  for (const id of new Set([...rb.keys(), ...rn.keys()])) {
+    const b = rb.get(id) ?? { rate: 0, games: 0 }
+    const n = rn.get(id) ?? { rate: 0, games: 0 }
+    if (b.rate >= FREQUENT_RATE && b.games >= 3 && n.rate <= b.rate * 0.35) fixed.push(id)
+    else if (b.rate >= FREQUENT_RATE && n.rate >= FREQUENT_RATE && n.rate >= b.rate * 0.6) persistent.push(id)
+    else if (n.rate >= FREQUENT_RATE && n.games >= 2 && b.rate <= n.rate * 0.35) emerging.push(id)
+  }
+  const byRate = (r: Map<string, { rate: number }>) => (x: string, y: string) => (r.get(y)?.rate ?? 0) - (r.get(x)?.rate ?? 0) || x.localeCompare(y)
+  return {
+    detected: split.detected,
+    splitAt: gameAt(now[0]!),
+    before: stageStats(before),
+    now: stageStats(now),
+    fixed: fixed.sort(byRate(rb)),
+    persistent: persistent.sort(byRate(rn)),
+    emerging: emerging.sort(byRate(rn))
+  }
+}
+
+/** Recency weight per analysed game id (see RECENCY_HALF_LIFE_*). */
+export function recencyWeights(chrono: GameRecord[], stageStart?: number): Map<string, number> {
+  const weights = new Map<string, number>()
+  const newest = chrono.length ? gameAt(chrono[chrono.length - 1]!) : 0
+  chrono.forEach((g, i) => {
+    const rank = chrono.length - 1 - i
+    const days = Math.max(0, newest - gameAt(g)) / 86_400_000
+    const stage = stageStart !== undefined && gameAt(g) < stageStart ? BEFORE_STAGE_WEIGHT : 1
+    weights.set(g.id, 0.5 ** (rank / RECENCY_HALF_LIFE_GAMES) * 0.5 ** (days / RECENCY_HALF_LIFE_DAYS) * stage)
+  })
+  return weights
+}
+
 /** Builds the learner profile from imported games. Pure and deterministic. */
 export function buildProfile(games: GameRecord[]): PlayerProfile {
   // Training games may end on demand. Keep them out of real-game outcomes and trends.
   games = games.filter((g) => g.source !== 'assessment')
-  const analyzed = games.filter((g) => g.analyzedAt && g.learnerSide)
+  const analyzed = games.filter((g) => g.analyzedAt && g.learnerSide).sort((a, b) => gameAt(a) - gameAt(b) || a.id.localeCompare(b.id))
   const results = { win: 0, draw: 0, loss: 0 }
   for (const g of games) if (g.learnerResult) results[g.learnerResult]++
   const profile: PlayerProfile = {
@@ -216,22 +367,34 @@ export function buildProfile(games: GameRecord[]): PlayerProfile {
   }
   const rating = estimateRating(games)
   if (rating) profile.rating = rating
-  for (const g of games) {
-    if (g.learnerSide && g.learnerResult === 'loss' && g.termination === 'timeout') profile.time.timeoutLosses++
+  if (analyzed.length === 0) {
+    for (const g of games) if (g.learnerSide && g.learnerResult === 'loss' && g.termination === 'timeout') profile.time.timeoutLosses++
+    return profile
   }
-  if (analyzed.length === 0) return profile
 
+  const evolution = buildEvolution(analyzed)
+  if (evolution) profile.evolution = evolution
+  const stageStart = evolution?.detected ? evolution.splitAt : undefined
+  if (stageStart !== undefined) profile.stageStart = stageStart
+  /** Counts quoted in sentences (time, conversion) describe the current stage only. */
+  const current = (g: GameRecord) => stageStart === undefined || gameAt(g) >= stageStart
+  for (const g of games) {
+    if (current(g) && g.learnerSide && g.learnerResult === 'loss' && g.termination === 'timeout') profile.time.timeoutLosses++
+  }
+  const weights = recencyWeights(analyzed, stageStart)
+  const W = [...weights.values()].reduce((s, x) => s + x, 0)
   const n = analyzed.length
+
   const counts = { blunder: 0, mistake: 0, inaccuracy: 0 }
   let severe = 0
-  const raw = new Map<string, { weight: number; errors: number; games: Set<string>; examples: { gameId: string; ply: number; w: number }[]; signals: Set<string> }>()
-  const bump = (comp: string, w: number, gameId: string, ply: number | null, signal?: string) => {
-    const r = raw.get(comp) ?? { weight: 0, errors: 0, games: new Set<string>(), examples: [], signals: new Set<string>() }
-    r.weight += w
-    r.games.add(gameId)
+  const raw = new Map<string, { weight: number; errors: number; games: Map<string, number>; examples: { gameId: string; ply: number; w: number }[]; signals: Set<string> }>()
+  const bump = (comp: string, w: number, gameId: string, gw: number, ply: number | null, signal?: string) => {
+    const r = raw.get(comp) ?? { weight: 0, errors: 0, games: new Map<string, number>(), examples: [], signals: new Set<string>() }
+    r.weight += w * gw
+    r.games.set(gameId, gw)
     if (ply !== null) {
       r.errors++
-      r.examples.push({ gameId, ply, w })
+      r.examples.push({ gameId, ply, w: w * gw })
     }
     if (signal) r.signals.add(signal)
     raw.set(comp, r)
@@ -239,36 +402,38 @@ export function buildProfile(games: GameRecord[]): PlayerProfile {
 
   const openingMap = new Map<string, OpeningStat & { evalSum: number; evalCount: number; points: number }>()
   for (const g of analyzed) {
+    const gw = weights.get(g.id) ?? 0
+    const isCurrent = current(g)
     const errs = learnerErrors(g)
     let gameSevere = 0
     const initial = g.clockInitialSec
-    if (g.clockSeries) profile.time.gamesWithClock++
+    if (g.clockSeries && isCurrent) profile.time.gamesWithClock++
     for (const e of errs) {
-      counts[e.classification]++
+      counts[e.classification] += gw
       if (e.classification === 'blunder' || e.missedWin) gameSevere++
       const w = SEVERITY_WEIGHT[e.classification] + (e.missedWin ? 1 : 0)
-      profile.phase[e.phase] += w
-      bump(e.competenceId, e.competenceConfidence === 'low' ? w * 0.5 : w, g.id, e.ply)
+      profile.phase[e.phase] += w * gw
+      bump(e.competenceId, e.competenceConfidence === 'low' ? w * 0.5 : w, g.id, gw, e.ply)
       const serious = e.classification !== 'inaccuracy'
       if (serious && e.clockLeftSec !== undefined) {
-        profile.time.seriousErrorsWithClock++
+        if (isCurrent) profile.time.seriousErrorsWithClock++
         if (e.timeTrouble) {
-          profile.time.timeTroubleErrors++
-          bump('clock.management', w, g.id, null, 'timeTrouble')
+          if (isCurrent) profile.time.timeTroubleErrors++
+          bump('clock.management', w, g.id, gw, null, 'timeTrouble')
         } else if (
           initial &&
           e.timeSpentSec !== undefined &&
           e.timeSpentSec <= Math.max(2, initial * 0.01) &&
           e.clockLeftSec > initial * 0.3
         ) {
-          profile.time.hastyErrors++
-          bump('vision.threats', 1, g.id, null, 'hasty')
-          bump('clock.management', 0.5, g.id, null, 'hasty')
+          if (isCurrent) profile.time.hastyErrors++
+          bump('vision.threats', 1, g.id, gw, null, 'hasty')
+          bump('clock.management', 0.5, g.id, gw, null, 'hasty')
         }
       }
     }
-    severe += gameSevere
-    profile.trend.push({ at: g.playedAt ?? g.importedAt, severe: gameSevere, gameId: g.id })
+    severe += gameSevere * gw
+    profile.trend.push({ at: gameAt(g), severe: gameSevere, gameId: g.id })
 
     // Conversion and defence from the evaluation series (learner POV, ±300 cp thresholds).
     if (g.evalSeries && g.learnerResult) {
@@ -276,20 +441,21 @@ export function buildProfile(games: GameRecord[]): PlayerProfile {
       const lateStart = Math.min(series.length - 1, 10)
       const late = series.slice(lateStart)
       if (late.some((v) => v >= 300)) {
-        profile.conversion.winningGames++
-        if (g.learnerResult === 'win') profile.conversion.converted++
-        else bump('endgame.technique', 2, g.id, null, 'conversion')
+        if (isCurrent) profile.conversion.winningGames++
+        if (g.learnerResult === 'win') {
+          if (isCurrent) profile.conversion.converted++
+        } else bump('endgame.technique', 2, g.id, gw, null, 'conversion')
       }
-      if (late.some((v) => v <= -300)) {
+      if (late.some((v) => v <= -300) && isCurrent) {
         profile.defense.losingGames++
         if (g.learnerResult !== 'loss') profile.defense.saved++
       }
     }
-    if (g.termination === 'timeout' && g.learnerResult === 'loss') bump('clock.management', 3, g.id, null, 'timeout')
+    if (g.termination === 'timeout' && g.learnerResult === 'loss') bump('clock.management', 3, g.id, gw, null, 'timeout')
 
-    // Openings by name (or ECO) and side.
+    // Openings by name (or ECO) and side, in the current stage.
     const name = g.opening?.name ?? (g.opening?.eco ? 'ECO ' + g.opening.eco : undefined)
-    if (name && g.learnerSide) {
+    if (name && g.learnerSide && isCurrent) {
       const family = name.split(':')[0]!.trim()
       const key = g.learnerSide + '|' + family
       const st =
@@ -306,9 +472,9 @@ export function buildProfile(games: GameRecord[]): PlayerProfile {
       openingMap.set(key, st)
     }
   }
-  profile.severePerGame = round(severe / n, 2)
-  profile.errorsPerGame = { blunder: round(counts.blunder / n, 2), mistake: round(counts.mistake / n, 2), inaccuracy: round(counts.inaccuracy / n, 2) }
-  for (const k of Object.keys(profile.phase) as GamePhase[]) profile.phase[k] = round(profile.phase[k] / n, 2)
+  profile.severePerGame = round(severe / W, 2)
+  profile.errorsPerGame = { blunder: round(counts.blunder / W, 2), mistake: round(counts.mistake / W, 2), inaccuracy: round(counts.inaccuracy / W, 2) }
+  for (const k of Object.keys(profile.phase) as GamePhase[]) profile.phase[k] = round(profile.phase[k] / W, 2)
   profile.trend.sort((a, b) => a.at - b.at)
   profile.trend = profile.trend.slice(-40)
 
@@ -323,18 +489,22 @@ export function buildProfile(games: GameRecord[]): PlayerProfile {
   // Openings that repeatedly leave the learner worse feed the opening need.
   for (const o of profile.openings) {
     if (o.games >= 3 && o.avgEvalAfterOpening !== null && o.avgEvalAfterOpening <= -80) {
-      bump('opening.principles', o.games * 0.5, 'opening:' + o.key, null, 'openingEval')
+      bump('opening.principles', o.games * 0.5, 'opening:' + o.key, 1, null, 'openingEval')
     }
   }
 
   if (n >= MIN_GAMES_FOR_NEEDS) {
-    const rows = [...raw.entries()].map(([competencyId, r]) => ({ competencyId, perGame: r.weight / n, r }))
+    // A competency the learner already fixed is history, not a need.
+    const fixed = new Set(evolution?.fixed ?? [])
+    const rows = [...raw.entries()].filter(([id]) => !fixed.has(id)).map(([competencyId, r]) => ({ competencyId, perGame: r.weight / W, r }))
     const max = Math.max(...rows.map((x) => x.perGame), 0)
     profile.needs = rows
       .filter((x) => x.perGame > 0)
       .map(({ competencyId, perGame, r }) => {
-        const games = r.games.size
-        const confidence: NeedEvidence['confidence'] = games >= 4 && n >= 10 ? 'high' : games >= 2 ? 'medium' : 'low'
+        const games = [...r.games.keys()].filter((id) => !id.startsWith('opening:')).length
+        // Effective number of games, so old games alone cannot make a need look certain.
+        const effective = [...r.games.values()].reduce((s, x) => s + x, 0)
+        const confidence: NeedEvidence['confidence'] = effective >= 3 && W >= 6 ? 'high' : effective >= 1.2 ? 'medium' : 'low'
         return {
           competencyId,
           score: round(max > 0 ? perGame / max : 0, 3),
@@ -356,6 +526,12 @@ export function buildProfile(games: GameRecord[]): PlayerProfile {
 export function buildInsights(p: PlayerProfile): Insight[] {
   const out: Insight[] = []
   if (p.gamesAnalyzed < MIN_GAMES_FOR_NEEDS) return out
+  const evo = p.evolution
+  if (evo?.detected) {
+    const better = evo.now.severePerGame < evo.before.severePerGame
+    out.push({ key: better ? 'insight.stageBetter' : 'insight.stageWorse', params: { date: evo.splitAt, before: evo.before.severePerGame, now: evo.now.severePerGame, games: evo.now.games } })
+  }
+  if (evo && evo.fixed.length > 0) out.push({ key: 'insight.fixed', params: { competency: evo.fixed[0]!, count: evo.fixed.length }, competencyId: evo.fixed[0]! })
   const top = p.needs[0]
   if (top) out.push({ key: 'insight.topNeed', params: { competency: top.competencyId, games: top.games, total: p.gamesAnalyzed }, competencyId: top.competencyId })
   if (p.time.hastyErrors >= 2 && p.time.seriousErrorsWithClock > 0) {
@@ -375,7 +551,7 @@ export function buildInsights(p: PlayerProfile): Insight[] {
   const phases = Object.entries(p.phase).sort((a, b) => b[1] - a[1])
   const totalPhase = phases.reduce((s, [, v]) => s + v, 0)
   if (totalPhase > 0 && phases[0]![1] / totalPhase >= 0.5) {
-    out.push({ key: 'insight.phase', params: { phase: phases[0]![0], pct: Math.round((phases[0]![1] / totalPhase) * 100), count: phases[0]![1], total: totalPhase } })
+    out.push({ key: 'insight.phase', params: { phase: phases[0]![0], pct: Math.round((phases[0]![1] / totalPhase) * 100) } })
   }
   const badOpening = p.openings.find((o) => o.games >= 3 && o.avgEvalAfterOpening !== null && o.avgEvalAfterOpening <= -80)
   if (badOpening) {

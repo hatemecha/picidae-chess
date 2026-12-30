@@ -12,6 +12,9 @@ import {
 } from './domain/mastery'
 import { migrateLearnerState, CURRENT_VERSION } from './domain/migrations'
 import { buildProfile, needWeights, placementFromGames, type PlayerProfile } from './domain/profile'
+import { buildStyle, traitNeeds, type StyleProfile } from './domain/style'
+import { buildReportPayload, type ReportPayload } from './coachLlm'
+import { compTitle, traitText } from './profileText'
 import { elapsedDaysSince, gradeForAttempt, reviewStoredCard } from './domain/spaced'
 import { summarizeSession, type SessionSummary } from './domain/summary'
 import { Chess } from 'chess.js'
@@ -23,6 +26,7 @@ import type {
   Exercise,
   PersonalExercise,
   GameRecord,
+  GameReflection,
   ItemProgress,
   Lang,
   LearnerState,
@@ -47,6 +51,8 @@ export const app = $state<{
   updateAvailable: boolean
   /** A game error another view asked to open in Partidas. */
   gameFocus: { gameId: string; ply: number } | null
+  /** Assessment game shown in its review (questions and summary) inside the assessment screen. */
+  assessmentReview: string | null
 }>({
   ready: false,
   learner: createEmptyState(Date.now()),
@@ -56,7 +62,8 @@ export const app = $state<{
   engineStatus: 'idle',
   gamesVersion: 0,
   updateAvailable: false,
-  gameFocus: null
+  gameFocus: null,
+  assessmentReview: null
 })
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -150,9 +157,36 @@ export function getProfile(): PlayerProfile {
   return profile
 }
 
+let styleCache: { version: number; count: number; style: StyleProfile } | null = null
+
+/** Playing tendencies from the current stage of real games plus every assessment game. */
+export function getStyle(): StyleProfile {
+  const version = app.gamesVersion
+  const count = app.learner.games.length
+  if (styleCache && styleCache.version === version && styleCache.count === count) return styleCache.style
+  const style = buildStyle(app.learner.games, getProfile().stageStart)
+  styleCache = { version, count, style }
+  return style
+}
+
+/** Game needs plus the extra weight of risky tendencies, and the lines that explain them. */
+export function trainingWeights(): { weights: Map<string, number>; notes: SessionPlan['rationale'] } {
+  const weights = new Map(needWeights(getProfile()))
+  const style = getStyle()
+  for (const [id, w] of traitNeeds(style)) weights.set(id, Math.max(weights.get(id) ?? 0, w))
+  const notes = style.traits.filter((t) => t.trains.length > 0).slice(0, 2).map((t) => ({ key: 'rationale.trait.' + t.id, params: {} }))
+  return { weights, notes }
+}
+
+/** What the optional written report sends: aggregated statistics only (see coachLlm.ts). */
+export function reportPayload(): ReportPayload {
+  return buildReportPayload(getProfile(), getStyle(), app.learner, { comp: compTitle, trait: traitText })
+}
+
 function gamesChanged(): void {
   app.gamesVersion++
   profileCache = null
+  styleCache = null
 }
 
 /** Updates the rating placement from rated games (never overrides a newer diagnostic placement). */
@@ -168,7 +202,8 @@ export function refreshPlacement(now = Date.now()): void {
 // ---------- Sessions ----------
 
 export function plannedSession(minutes: number, now = Date.now()): SessionPlan {
-  return buildSessionPlan(app.learner, BASE_EXERCISES, minutes, now, { gameNeeds: needWeights(getProfile()) })
+  const { weights, notes } = trainingWeights()
+  return buildSessionPlan(app.learner, BASE_EXERCISES, minutes, now, { gameNeeds: weights, notes })
 }
 
 export function beginSession(minutes: number, now = Date.now()): SessionPlan | null {
@@ -519,6 +554,15 @@ export function addGames(games: GameRecord[]): number {
   return added
 }
 
+/** Stores (or replaces) the learner's explanation of one key move of a game. */
+export function saveReflection(gameId: string, ply: number, reason: GameReflection): void {
+  const g = app.learner.games.find((x) => x.id === gameId)
+  if (!g) return
+  g.reflections = [...(g.reflections ?? []).filter((r) => r.ply !== ply), { ply, reason }].sort((a, b) => a.ply - b.ply)
+  gamesChanged()
+  persistSoon()
+}
+
 export function setGameSide(gameId: string, side: 'w' | 'b'): void {
   const g = app.learner.games.find((x) => x.id === gameId)
   if (!g || g.learnerSide === side) return
@@ -540,7 +584,10 @@ export function deleteGame(gameId: string): void {
 // ---------- Data ----------
 
 export function exportDataJson(): string {
-  return JSON.stringify({ app: 'picidae', exportedAt: new Date().toISOString(), state: $state.snapshot(app.learner) }, null, 1)
+  const state = $state.snapshot(app.learner)
+  // The API key of the optional report stays on this device.
+  if (state.settings.coach) state.settings.coach = { ...state.settings.coach, apiKey: '' }
+  return JSON.stringify({ app: 'picidae', exportedAt: new Date().toISOString(), state }, null, 1)
 }
 
 export async function importDataJson(json: string): Promise<void> {

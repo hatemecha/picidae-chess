@@ -2,7 +2,7 @@
   import { Chess, type Square } from 'chess.js'
   import { onMount, onDestroy } from 'svelte'
   import Board from '../components/Board.svelte'
-  import { app, beginReviewSession, reducedMotion, exerciseLastMove, finishActiveSession, getExercise, pauseSession, personalContext, recordExerciseAttempt, saveItemProgress, setActiveCursor, setView } from '../state.svelte'
+  import { app, beginReviewSession, reducedMotion, exerciseLastMove, finishActiveSession, getExercise, getStyle, pauseSession, personalContext, recordExerciseAttempt, saveItemProgress, setActiveCursor, setView } from '../state.svelte'
   import { t, pick, tn, formatNumber } from '../i18n/index.svelte'
   import FeedbackIcon from '../components/FeedbackIcon.svelte'
   import { pieceSrc } from '../pieces'
@@ -32,6 +32,10 @@
   let usedHint = $state(false)
   let solutionRevealed = $state(false)
   let feedback = $state<FeedbackResult | null>(null)
+  // A short routine aimed at the learner's riskiest tendency, read once per session.
+  const style = getStyle()
+  const routine = style.traits.find((tr) => tr.id === 'impulsive' || tr.id === 'threatBlind' || tr.id === 'greedy')?.id ?? null
+  const tilted = style.traits.some((tr) => tr.id === 'tilt')
   let arrows = $state<Arrow[]>([])
   let lastMove = $state<{ from: string; to: string } | null>(null)
   let choiceSelected = $state<number[]>([])
@@ -1013,6 +1017,13 @@
       {:else if !capture && planned.block === 'learn' && plyIndex === 0 && attemptCount === 0 && hintLevel === 0 && !feedback}
         <p class="learn-intro small">{pick(comp.description)}</p>
       {/if}
+      {#if (exercise.kind === 'move' || exercise.kind === 'play') && !guided && !feedback}
+        {#if tilted && attemptCount > 0}
+          <p class="routine tiny">{t('routine.tilt')}</p>
+        {:else if routine && plyIndex === 0}
+          <p class="routine tiny">{t('routine.' + routine)}</p>
+        {/if}
+      {/if}
     </header>
 
     <section class="board-col" aria-label={t('board.label')} bind:this={boardColEl}>
@@ -1213,6 +1224,7 @@
 {/if}
 
 <style>
+  .routine { color: var(--muted); border-left: 2px solid var(--amber); padding-left: 8px; }
   .session-head {
     display: flex;
     align-items: center;

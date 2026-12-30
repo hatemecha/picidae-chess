@@ -153,6 +153,39 @@ export interface GameFromPgnOptions {
  * Builds a GameRecord (not yet analysed) with every metadata field the profile needs.
  * Returns null when the PGN cannot be parsed, has no moves or is not standard chess.
  */
+const OPENING_FAMILY_END = /^(Opening|Defense|Defence|Game|Gambit|Attack|System|Countergambit)$/
+const NOT_POSSESSIVE = new Set(['Kruijs', 'Paulsens'])
+
+/**
+ * Chess.com sends no Opening header, only a link such as
+ * https://www.chess.com/openings/Queens-Pawn-Opening-Horwitz-Defense-2.c4. The slug becomes
+ * "Queen's Pawn Opening: Horwitz Defense" (family before the colon, as in Lichess names).
+ */
+export function openingNameFromEcoUrl(url: string | undefined): string | undefined {
+  const m = url?.match(/^https:\/\/www\.chess\.com\/openings\/([^/?#]+)/)
+  if (!m) return undefined
+  let slug: string
+  try {
+    slug = decodeURIComponent(m[1]!)
+  } catch {
+    return undefined
+  }
+  const words: string[] = []
+  for (const w of slug.split('-')) {
+    if (!w || /^\d/.test(w) || /\.\.\./.test(w) || w === 'with') break
+    words.push(w === 't' ? "'t" : w)
+  }
+  if (!words.length) return undefined
+  // The slug drops apostrophes: "Kings Pawn", "Alekhines Defense", "Birds Opening".
+  for (let i = 0; i < words.length - 1; i++) {
+    const w = words[i]!
+    const possessive = w === 'Kings' || w === 'Queens' || (w.length > 3 && w.endsWith('s') && OPENING_FAMILY_END.test(words[i + 1]!) && !NOT_POSSESSIVE.has(w))
+    if (possessive) words[i] = w.slice(0, -1) + "'s"
+  }
+  const end = words.findIndex((w) => OPENING_FAMILY_END.test(w))
+  return end >= 0 && end < words.length - 1 ? words.slice(0, end + 1).join(' ') + ': ' + words.slice(end + 1).join(' ') : words.join(' ')
+}
+
 export function gameFromPgn(pgn: string, opts: GameFromPgnOptions): GameRecord | null {
   const h = parsePgnHeaders(pgn)
   if (h.Variant && !/^(standard|chess)$/i.test(h.Variant)) return null
@@ -199,7 +232,8 @@ export function gameFromPgn(pgn: string, opts: GameFromPgnOptions): GameRecord |
     if (lr) rec.learnerResult = lr
     rec.learnerMoves = Math.floor((plies + (side === 'w' ? 1 : 0)) / 2)
   }
-  if (h.ECO || h.Opening) rec.opening = { ...(h.ECO ? { eco: h.ECO } : {}), ...(h.Opening ? { name: h.Opening } : {}) }
+  const openingName = h.Opening || openingNameFromEcoUrl(h.ECOUrl)
+  if (h.ECO || openingName) rec.opening = { ...(h.ECO ? { eco: h.ECO } : {}), ...(openingName ? { name: openingName } : {}) }
   const speed = opts.speed ?? speedFromTimeControl(h.TimeControl)
   if (speed) rec.speed = speed
   if (tc.initial !== undefined) rec.clockInitialSec = tc.initial

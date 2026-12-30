@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { app, deleteAllData, exportDataJson, importDataJson, updateSettings } from '../state.svelte'
+  import { app, deleteAllData, exportDataJson, importDataJson, persistSoon, reportPayload, updateSettings } from '../state.svelte'
+  import { DEFAULT_MODELS, SUGGESTED_MODELS } from '../coachLlm'
+  import type { CoachSettings } from '../domain/types'
   import { t } from '../i18n/index.svelte'
 
   let notice = $state<{ kind: 'ok' | 'error'; text: string } | null>(null)
@@ -43,6 +45,24 @@
       notice = { kind: 'error', text: t('settings.importError') }
     }
   }
+  const coach = $derived(app.learner.settings.coach)
+  let showPayload = $state(false)
+  const payloadJson = $derived(showPayload ? JSON.stringify(reportPayload(), null, 1) : '')
+  function toggleCoach(on: boolean) {
+    if (on) updateSettings({ coach: { provider: 'manual', apiKey: '', model: '', baseUrl: 'https://openrouter.ai/api/v1' } })
+    else {
+      delete app.learner.settings.coach
+      persistSoon()
+    }
+  }
+  function setCoach(patch: Partial<CoachSettings>) {
+    if (!coach) return
+    const next = { ...coach, ...patch }
+    if (patch.provider && patch.provider !== coach.provider && (!coach.model || coach.model === DEFAULT_MODELS[coach.provider])) next.model = DEFAULT_MODELS[patch.provider]
+    updateSettings({ coach: next })
+  }
+  const field = (e: Event) => (e.currentTarget as HTMLInputElement).value.trim()
+
   async function removeAll() {
     await deleteAllData()
     confirmDelete = false
@@ -144,6 +164,53 @@
     </div>
 
     <div class="card stack">
+      <h2 class="card-title">{t('settings.coachTitle')}</h2>
+      <p class="small subtle">{t('settings.coachIntro')}</p>
+      <label class="check-row" for="coach-on">
+        <input id="coach-on" type="checkbox" checked={!!coach} onchange={(e) => toggleCoach((e.currentTarget as HTMLInputElement).checked)} />
+        <span class="field-label">{t('settings.coachOn')}</span>
+      </label>
+      {#if coach}
+        <div class="field" role="group" aria-labelledby="coach-provider-label">
+          <span class="field-label" id="coach-provider-label">{t('settings.coachProvider')}</span>
+          <div class="chips">
+            {#each ['manual', 'opencode', 'anthropic', 'openai'] as const as prov (prov)}
+              <button type="button" class="chip" aria-pressed={coach.provider === prov} onclick={() => setCoach({ provider: prov })}>{t('settings.coachProvider.' + prov)}</button>
+            {/each}
+          </div>
+        </div>
+        {#if coach.provider === 'manual'}
+          <p class="small">{t('settings.coachManualHint')}</p>
+        {:else}
+          {#if coach.provider === 'opencode'}<p class="small">{t('settings.coachOpencodeHint')}</p>{/if}
+          <label class="field" for="coach-key">
+            <span class="field-label">{t('settings.coachKey')}</span>
+            <input id="coach-key" class="input" type="password" autocomplete="off" spellcheck="false" value={coach.apiKey} onchange={(e) => setCoach({ apiKey: field(e) })} />
+            <span class="field-hint">{t('settings.coachKeyHint')}</span>
+          </label>
+          <label class="field" for="coach-model">
+            <span class="field-label">{t('settings.coachModel')}</span>
+            <input id="coach-model" class="input" type="text" spellcheck="false" value={coach.model} placeholder={coach.provider === 'openai' ? 'gpt-…' : ''} list="coach-models" onchange={(e) => setCoach({ model: field(e) })} />
+            <datalist id="coach-models">{#each SUGGESTED_MODELS[coach.provider] as m (m)}<option value={m}></option>{/each}</datalist>
+            {#if SUGGESTED_MODELS[coach.provider].length}<span class="field-hint">{t('settings.coachModelHint', { models: SUGGESTED_MODELS[coach.provider].join(', ') })}</span>{/if}
+          </label>
+          {#if coach.provider === 'openai'}
+            <label class="field" for="coach-url">
+              <span class="field-label">{t('settings.coachUrl')}</span>
+              <input id="coach-url" class="input" type="url" spellcheck="false" value={coach.baseUrl} onchange={(e) => setCoach({ baseUrl: field(e) })} />
+              <span class="field-hint">{t('settings.coachUrlHint')}</span>
+            </label>
+          {/if}
+        {/if}
+        <p class="small">{t(coach.provider === 'manual' ? 'settings.coachPrivacyManual' : 'settings.coachPrivacy')}</p>
+        <details bind:open={showPayload}>
+          <summary class="small">{t('settings.coachPayload')}</summary>
+          {#if showPayload}<pre class="payload tiny">{payloadJson}</pre>{/if}
+        </details>
+      {/if}
+    </div>
+
+    <div class="card stack">
       <h2 class="card-title">{t('settings.dataTitle')}</h2>
       <p class="small subtle">{t('settings.dataNote')}</p>
       <div class="row">
@@ -190,6 +257,7 @@
 </div>
 
 <style>
+  .payload { max-height: 320px; overflow: auto; background: var(--surface-2); padding: 10px; border-radius: var(--radius-sm); white-space: pre-wrap; word-break: break-word; margin-top: 8px; }
   .bird-option {
     display: flex;
     align-items: center;

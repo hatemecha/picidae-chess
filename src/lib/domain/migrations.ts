@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js'
+import { openingNameFromEcoUrl, parsePgnHeaders } from './games'
 import { STATE_VERSION, createCompetencyState, createEmptyState, defaultSettings } from './mastery'
 import type { ActiveSessionState, CompetencyState, ItemEvidence, LearnerState, Placement, Settings, SyncState } from './types'
 
@@ -14,6 +15,13 @@ function bool(v: unknown, fallback: boolean): boolean {
 
 function username(v: unknown): string | undefined {
   return typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{1,29}$/.test(v.trim()) ? v.trim() : undefined
+}
+
+/** Games imported from Chess.com before opening names were read from their ECOUrl header. */
+function withOpeningName(g: LearnerState['games'][number]): LearnerState['games'][number] {
+  if (!isObject(g) || g.source !== 'chess.com' || g.opening?.name || typeof g.pgn !== 'string') return g
+  const name = openingNameFromEcoUrl(parsePgnHeaders(g.pgn).ECOUrl)
+  return name ? { ...g, opening: { ...g.opening, name } } : g
 }
 
 function normalizeSettings(raw: unknown): Settings {
@@ -34,7 +42,20 @@ function normalizeSettings(raw: unknown): Settings {
     sound: bool(s.sound, d.sound),
     accounts: { ...(lichess ? { lichess } : {}), ...(chesscom ? { chesscom } : {}) },
     autoSync: bool(s.autoSync, d.autoSync),
-    bulkDepth: Math.round(num(s.bulkDepth, d.bulkDepth, 6, 18))
+    bulkDepth: Math.round(num(s.bulkDepth, d.bulkDepth, 6, 18)),
+    ...(normalizeCoach(s.coach) ? { coach: normalizeCoach(s.coach)! } : {})
+  }
+}
+
+function normalizeCoach(raw: unknown): Settings['coach'] {
+  if (!isObject(raw) || !['manual', 'opencode', 'anthropic', 'openai'].includes(raw.provider as string)) return undefined
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+  const baseUrl = str(raw.baseUrl, 300)
+  return {
+    provider: raw.provider as NonNullable<Settings['coach']>['provider'],
+    apiKey: str(raw.apiKey, 500),
+    model: str(raw.model, 120),
+    baseUrl: /^https:\/\//.test(baseUrl) ? baseUrl : ''
   }
 }
 
@@ -177,7 +198,7 @@ export function migrateLearnerState(raw: unknown, now: number): LearnerState {
     exerciseStats: isObject(data.exerciseStats) ? (data.exerciseStats as LearnerState['exerciseStats']) : {},
     woodpecker: isObject(data.woodpecker) ? (data.woodpecker as LearnerState['woodpecker']) : {},
     history: Array.isArray(data.history) ? (data.history as LearnerState['history']) : [],
-    games: Array.isArray(data.games) ? (data.games as LearnerState['games']) : [],
+    games: Array.isArray(data.games) ? (data.games as LearnerState['games']).map(withOpeningName) : [],
     personalExercises: Array.isArray(data.personalExercises)
       ? (data.personalExercises as LearnerState['personalExercises'])
       : []
@@ -202,6 +223,10 @@ export function migrateLearnerState(raw: unknown, now: number): LearnerState {
   if (active) state.activeSession = active
   const placement = normalizePlacement(data.placement)
   if (placement) state.placement = placement
+  const report = data.coachReport
+  if (isObject(report) && typeof report.text === 'string' && report.text && typeof report.at === 'number') {
+    state.coachReport = { text: report.text.slice(0, 20000), at: report.at, model: typeof report.model === 'string' ? report.model.slice(0, 120) : '', ...(typeof report.cost === 'number' && Number.isFinite(report.cost) ? { cost: report.cost } : {}) }
+  }
   if (!state.settings) state.settings = empty.settings
   return state
 }
