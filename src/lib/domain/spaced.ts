@@ -104,10 +104,10 @@ function gradeToRating(grade: Grade): Rating {
 }
 
 /** Map an attempt's outcome to a grade: failed -> Again, helped/retried -> Hard, solid -> Good, fast first-try -> Easy. */
-export function gradeForAttempt(outcome: number, usedHint: boolean, timeSec: number, expectedSec: number): Grade {
+export function gradeForAttempt(outcome: number, usedHint: boolean, timeSec: number, expectedSec: number, noPressure = false): Grade {
   if (outcome < 0.5) return GRADE_AGAIN
   if (usedHint || outcome < 0.75) return GRADE_HARD
-  if (timeSec > 0 && timeSec <= expectedSec * 0.6) return GRADE_EASY
+  if (!noPressure && timeSec > 0 && timeSec <= expectedSec * 0.6) return GRADE_EASY
   return GRADE_GOOD
 }
 

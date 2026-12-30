@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" style="color-scheme:light only">
+  <defs>
+    <linearGradient id="body"><stop offset="0%" stop-color="#ebe4d6"/><stop offset="22%" stop-color="#fffdf6"/><stop offset="52%" stop-color="#fffcf3"/><stop offset="85%" stop-color="#ded6c7"/><stop offset="100%" stop-color="#c7bfb1"/></linearGradient>
+    <radialGradient id="ball" cx="32%" cy="25%" r="78%"><stop offset="0%" stop-color="#ffffff"/><stop offset="52%" stop-color="#fffdf6"/><stop offset="95%" stop-color="#d4cbbb"/></radialGradient>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M33 40C33 51 30 55 24 60Q21 63 23 66H57Q59 63 56 60C50 55 47 51 47 40Z" fill="url(#body)" stroke="#272726" stroke-width="2.4"/>
+    <circle cx="40" cy="28" r="11.8" fill="url(#ball)" stroke="#272726" stroke-width="2.2"/>
+    <path d="M29 38 Q40 36 51 38 q5 3 0 6 Q40 42 29 44 q-5-3 0-6Z" fill="url(#body)" stroke="#272726" stroke-width="2.4"/>
+    <path d="M30 40 Q40 38 50 40" fill="none" stroke="#fff" stroke-width="1.2"/>
+    <path d="M24 62 Q40 60 56 62 Q61 64 61 69 L61 71 Q40 73 19 71 L19 69 Q19 64 24 62Z" fill="url(#body)" stroke="#272726" stroke-width="2.4"/>
+    <path d="M22 67 Q40 65 58 67" fill="none" stroke="#b0a797" stroke-width="1.35"/>
+  </g>
+</svg>

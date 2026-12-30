@@ -13,6 +13,8 @@ Funcionalidades implementadas y cubiertas por tests:
 - **Empieza por tu juego real.** Indicas tu usuario de Lichess o Chess.com y Picidae descarga tus últimas 60 partidas públicas desde el navegador, reutiliza el análisis que Lichess ya tenga (sin motor) y analiza el resto con Stockfish local en segundo plano. Con eso construye un **diagnóstico**: necesidades por competencia con nivel de confianza, errores por fase, errores con poco tiempo o jugadas precipitadas, derrotas por tiempo, ventajas no convertidas, aperturas en las que sales peor y tendencia. Ese diagnóstico **reordena el plan** (foco, ejercicios personales y práctica intercalada) y se actualiza solo al abrir la app (como mucho cada 3 horas).
 - **Ubicación por nivel.** Con al menos 3 partidas puntuadas se estima tu nivel (mediana de las últimas 20 en el ritmo más jugado) y no se te hace empezar por «cómo se mueve el caballo»: las competencias básicas típicamente dominadas a ese nivel se dan por conocidas, salvo que tus errores digan lo contrario.
 - **Entrenamiento diario** con una acción principal («Entrenar»), selector de tiempo (5/15/30/60 y personalizado) y vista previa explicable de la sesión.
+- **Partida de evaluación** contra Stockfish con ambos colores, pausa, revisión de cada decisión y práctica de los errores detectados. Se puede terminar antes y analizar una muestra parcial.
+- **Repertorio y corrección** con nueve variantes breves seleccionadas según el color y las aperturas de tus partidas. Los errores propios, las preguntas falladas y las variantes que cuestan vuelven sin la ayuda inicial.
 - **Evaluación inicial adaptativa** opcional e interrumpible (reglas, visión, táctica, cálculo, defensa, estrategia, finales) que estima competencias y se actualiza con cada sesión.
 - **Grafo de 26 competencias** con prerrequisitos, centralidad e historial de etapas (sin empezar → en práctica → aprendida → consolidada).
 - **Motor pedagógico determinista** (carpeta src/lib/domain/): modelo de habilidad tipo IRT logístico, incertidumbre, reglas explícitas de dominio, detección de deterioro y planificador de sesiones con presupuesto de tiempo.
@@ -24,7 +26,7 @@ Funcionalidades implementadas y cubiertas por tests:
 - **Revisión de partidas**: lista compacta (resultado, rival, apertura, errores) y revisión con tablero, gráfico de evaluación y navegación por tus errores (flecha roja: tu jugada; verde: la mejor).
 - **Importación** por cuenta (Lichess y Chess.com, APIs públicas oficiales, desde el navegador) o pegando PGN. La API de Lichess se comprobó manualmente contra una cuenta pública real; los tests automáticos usan respuestas simuladas con el formato real.
 - **Sesión que se explica sola:** barra de progreso por bloques, con qué color juegas, última jugada del rival marcada, una instrucción siempre visible y feedback de una o dos frases con flechas (rojo: tu jugada; azul: respuesta del rival; verde: la mejor). Cada jugada mencionada es una ficha con el icono de la pieza: al pasar el ratón (o enfocarla) se ve en el tablero y se lee en palabras. Tras resolver, «La solución paso a paso» recorre la línea completa, y una regla breve «Para recordar» por concepto se repite cada vez que vuelve. La revisión de partidas usa las mismas fichas.
-- **5 vistas** sobrias (Entrenamiento diario, Sesión activa, Progreso y diagnóstico, Partidas y errores, Ajustes), con tablero propio accesible por teclado, arrastre y lector de pantalla (piezas SVG cburnett; caballos con forma de pájaro carpintero, opcionales en Ajustes), tema oscuro por defecto (claro o según el sistema), un color estable por familia de conceptos, i18n español/inglés y diseño responsive.
+- **5 vistas** sobrias (Entrenamiento diario, Sesión activa, Progreso y diagnóstico, Partidas y errores, Ajustes), con tablero propio accesible por teclado, arrastre y lector de pantalla (piezas SVG propias; caballos con forma de pájaro carpintero, opcionales en Ajustes), tema oscuro por defecto (claro o según el sistema), un color estable por familia de conceptos, i18n español/inglés y diseño responsive.
 - **Persistencia local** en IndexedDB con migraciones versionadas y validadas, exportación/importación JSON, borrado completo y PWA offline (service worker generado en build, con aviso de nueva versión).
 - **Calidad**: TypeScript estricto, 82 tests unitarios/integración con Vitest, 8 tests E2E con Playwright (incluidos vinculación de cuenta simulada, motor real en worker, teclado y móvil), validación de todos los ejercicios con chess.js y verificación con Stockfish nativo (1.574 de 1.577 posiciones de jugada; las 3 discrepantes se excluyen en el build).
 
@@ -82,7 +84,7 @@ src/lib/
   sync.svelte.ts   Vinculación de cuentas, descarga de partidas y cola de análisis en segundo plano
   db.ts          IndexedDB con fallback a localStorage
 public/engine/   Stockfish.js 19 lite single (GPL-3.0, sin modificar)
-public/pieces/   Piezas SVG cburnett (Colin M.L. Burnett, GPLv2+, sin modificar) y picidae/: caballos con forma de pájaro carpintero, derivados de cburnett
+public/pieces/   Piezas SVG cburnett (Colin M.L. Burnett, GPLv2+, sin modificar) y juego propio en classic/ y picidae/
 scripts/         Selección/construcción/verificación de contenido y cliente Stockfish nativo
 docs/            Metodología, arquitectura, investigación y licencias
 e2e/             Tests Playwright
@@ -112,7 +114,7 @@ Toda decisión pedagógica está en código puro y documentada con sus constante
 - Código de Picidae: **GPL-3.0-or-later** (ver [LICENSE](LICENSE)).
 - Stockfish.js/Stockfish (WASM en public/engine/): **GPL-3.0**.
 - Puzzles semilla: **Lichess puzzle database, CC0-1.0**.
-- Piezas del tablero: **cburnett, Colin M.L. Burnett, GPLv2+** (compatibles con GPL-3.0-or-later). Los caballos con forma de pájaro carpintero (`public/pieces/picidae/`, el logo y el icono) son una modificación de esas piezas y se distribuyen bajo GPL-3.0-or-later con la misma atribución.
+- Las piezas activas y la marca son gráficos propios del proyecto. También se conservan las piezas originales **cburnett, Colin M.L. Burnett, GPLv2+**, sin modificar.
 - Dependencias: chess.js (BSD-2-Clause), ts-fsrs (MIT), Svelte (MIT); herramientas Vite/Vitest/Playwright.
 - Atribuciones y textos completos: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) y [docs/licensing.md](docs/licensing.md).
 

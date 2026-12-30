@@ -87,11 +87,11 @@
   }
 </script>
 
-<div class="page-head">
+<div class={onboarding ? "sr-only" : "page-head"}>
   <h1>{t('train.title')}</h1>
 </div>
 
-<div class="train-grid">
+<div class={['train-grid', { welcome: onboarding }]}>
   <section class="stack" aria-label={t('train.title')}>
     <SyncStatus />
 
@@ -107,16 +107,25 @@
     {/if}
 
     {#if onboarding}
-      <div class="card onboarding">
+      <div class="onboarding">
         <h2>{t('onboarding.title')}</h2>
         <p class="subtle">{t('onboarding.body')}</p>
         <div style="margin-top: 16px;">
           <AccountLink prominent />
         </div>
         <div class="onboarding-alt">
-          <span class="small subtle">{t('onboarding.or')}</span>
-          <button class="btn btn-sm" type="button" onclick={startDiagnostic}>{t('onboarding.diagnostic')}</button>
-          <button class="btn btn-sm" type="button" onclick={start}>{t('onboarding.fromZero')}</button>
+          <h3 class="small subtle">{t('onboarding.or')}</h3>
+          {#each [
+            { title: app.learner.assessment ? 'match.resume' : 'match.title', action: () => setView('assessment'), note: 'onboarding.play', piece: 'K' },
+            { title: 'onboarding.diagnostic', action: startDiagnostic, note: 'onboarding.quiz', piece: 'N' },
+            { title: 'onboarding.fromZero', action: () => beginSession(5), note: 'onboarding.learn', piece: 'P' }
+          ] as route}
+            <button type="button" class="route" aria-label={t(route.title)} onclick={route.action}>
+              <img src="/pieces/classic/w{route.piece}.svg" alt="" />
+              <span><strong>{t(route.title)}</strong><span class="small subtle">{t(route.note)}</span></span>
+              <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
+            </button>
+          {/each}
         </div>
       </div>
     {/if}
@@ -200,6 +209,8 @@
       </div>
     {/if}
 
+    {#if !onboarding}<div><button class="btn" onclick={() => setView('assessment')}>{t(app.learner.assessment ? 'match.resume' : 'match.title')}</button></div>{/if}
+
     {#if showDiagnostic && !active}
       <div class="banner diagnostic-banner">
         <div class="row-between">
@@ -259,25 +270,40 @@
     gap: 22px;
     align-items: start;
   }
-  .train-main h2,
-  .onboarding h2 {
-    font-size: var(--text-title);
-  }
-  .onboarding {
-    padding: 26px;
-  }
-  .onboarding p {
-    margin-top: 6px;
-    max-width: 60ch;
-  }
-  .onboarding-alt {
-    display: flex;
+  .train-main h2 { font-size: var(--text-title); }
+  .welcome {
+    grid-template-columns: minmax(0, 1.1fr) minmax(400px, 1fr);
+    gap: clamp(40px, 6vw, 84px);
+    margin-top: clamp(6px, 3vh, 42px);
     align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 18px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
+  }
+  .welcome aside { grid-column: 1; grid-row: 1; }
+  .onboarding h2 { font-size: var(--text-display); letter-spacing: -.035em; }
+  .onboarding p { margin-top: 10px; max-width: 46ch; }
+  .onboarding-alt { margin-top: 28px; }
+  .onboarding-alt h3 { font-weight: 540; margin-bottom: 6px; }
+  .route {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 32px 1fr auto;
+    gap: 14px;
+    align-items: center;
+    text-align: left;
+    background: none;
+    padding: 14px 4px;
+    border: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .route img { width: 32px; background: var(--board-dark); padding: 2px; border-radius: var(--radius-sm); }
+  .route strong { display: block; font-weight: 620; }
+  .route .icon { color: var(--muted); }
+  .route:hover strong, .route:hover .icon { color: var(--accent); }
+  @media (max-width: 900px) {
+    .welcome { margin: 0 auto; max-width: 540px; }
+    .welcome aside { grid-column: auto; grid-row: auto; }
+    .route { padding-block: 11px; }
+    .route strong { font-size: var(--text-label); }
+    .onboarding-alt { margin-top: 20px; }
   }
   .time-row {
     display: flex;

@@ -59,6 +59,7 @@ export interface Exercise {
   alternatives?: string[]
   choice?: ExerciseChoice
   explanation: LText
+  openingLine?: { prefix: string[]; goals: LText[] }
   hint?: LText
   source: ExerciseSource
   play?: PlayConfig
@@ -176,6 +177,7 @@ export type BlockType =
   | 'mixed'
 
 export interface PlannedItem {
+  retry?: boolean
   exerciseId: string
   /** Competency the item trains (blocks can mix competencies only in 'mixed'). */
   competencyId?: string
@@ -204,7 +206,17 @@ export interface SessionPlan {
   rationale: { key: string; params?: Record<string, string | number> }[]
 }
 
+export type Reflection = 'rush' | 'overlook' | 'unsure'
+
+export interface Decision {
+  firstSec?: number
+  /** First incorrect learner move in the line, counting from one. */
+  missAt?: number
+  reflection?: Reflection
+}
+
 export interface AttemptRecord {
+  decision?: Decision
   exerciseId: string
   competencyId: string
   mode: TrainingMode
@@ -243,7 +255,7 @@ export interface PrecomputedEval {
 
 export interface GameRecord {
   id: string
-  source: 'lichess' | 'chess.com' | 'pgn'
+  source: 'lichess' | 'chess.com' | 'pgn' | 'assessment'
   sourceId?: string
   url?: string
   white: string
@@ -274,6 +286,9 @@ export interface GameRecord {
   learnerMoves?: number
   /** White-POV centipawns for every position (start + after each ply), clamped to ±2000. */
   evalSeries?: number[]
+  bestMoves?: (string | null)[]
+  /** Seconds per learner move in a local assessment, excluding the engine and hidden tab. */
+  moveSeconds?: number[]
   /** Remaining clock in seconds after each ply, when the source records clocks. */
   clockSeries?: number[]
   /** External evaluations waiting to be used by the analysis step (dropped after analysis). */
@@ -313,6 +328,7 @@ export interface AnalyzedError {
 }
 
 export interface DiagnosticRecord {
+  missedIds?: string[]
   completedAt: number
   estimates: { competencyId: string; ability: number; uncertainty: number; evidenceCount: number }[]
   ruleKnowledge: 'unknown' | 'basic' | 'solid'
@@ -371,6 +387,7 @@ export interface LearnerState {
   history: SessionRecord[]
   games: GameRecord[]
   personalExercises: PersonalExercise[]
+  assessment?: { pgn: string; side: 'w' | 'b'; startedAt: number; seconds: number[]; pendingMs?: number }
   diagnostic?: DiagnosticRecord
   activeSession?: ActiveSessionState
   placement?: Placement
@@ -390,6 +407,9 @@ export interface ActiveSessionState {
 }
 
 export interface ItemProgress {
+  decision?: Decision
+  activeSec?: number
+  plyIndex?: number
   cursor: number
   failures: number
   usedHint: boolean

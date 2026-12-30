@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" style="color-scheme:light only">
+  <defs>
+    <linearGradient id="body"><stop offset="0%" stop-color="#2a2e32"/><stop offset="23%" stop-color="#484b4e"/><stop offset="58%" stop-color="#303438"/><stop offset="87%" stop-color="#191c20"/><stop offset="100%" stop-color="#24272a"/></linearGradient>
+    <radialGradient id="ball" cx="32%" cy="25%" r="78%"><stop offset="0%" stop-color="#616467"/><stop offset="45%" stop-color="#41454a"/><stop offset="100%" stop-color="#191c20"/></radialGradient>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 23Q25 40 27 36L25 15Q33 34 36 32L40 12L44 32Q47 34 55 15L53 36Q55 40 68 23L58 48Q54 55 60 64H20Q26 55 22 48Z" fill="url(#body)" stroke="#111417" stroke-width="2.4"/>
+    <path d="M22 48Q40 43 58 48M23 54Q40 49 57 54" fill="none" stroke="#a9adb0" stroke-width="2.1"/>
+    <circle cx="12" cy="21" r="4" fill="url(#ball)" stroke="#111417" stroke-width="2.2"/>
+    <circle cx="25" cy="14" r="4" fill="url(#ball)" stroke="#111417" stroke-width="2.2"/>
+    <circle cx="40" cy="10" r="4" fill="url(#ball)" stroke="#111417" stroke-width="2.2"/>
+    <circle cx="55" cy="14" r="4" fill="url(#ball)" stroke="#111417" stroke-width="2.2"/>
+    <circle cx="68" cy="21" r="4" fill="url(#ball)" stroke="#111417" stroke-width="2.2"/>
+    <path d="M18 62 Q40 60 62 62 Q67 64 67 69 L67 71 Q40 73 13 71 L13 69 Q13 64 18 62Z" fill="url(#body)" stroke="#111417" stroke-width="2.4"/>
+    <path d="M16 67 Q40 65 64 67" fill="none" stroke="#84898e" stroke-width="1.35"/>
+  </g>
+</svg>

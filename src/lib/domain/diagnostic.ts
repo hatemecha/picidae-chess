@@ -331,6 +331,7 @@ export function buildDiagnosticRecord(state: DiagnosticState, now: number): Diag
   }
   return {
     completedAt: now,
+    missedIds: state.answers.filter((a) => !a.correct).map((a) => a.exerciseId),
     estimates,
     ruleKnowledge,
     skipped: state.skippedAreas

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" style="color-scheme:light only">
+  <defs>
+    <linearGradient id="body"><stop offset="0%" stop-color="#ebe4d6"/><stop offset="22%" stop-color="#fffdf6"/><stop offset="52%" stop-color="#fffcf3"/><stop offset="85%" stop-color="#ded6c7"/><stop offset="100%" stop-color="#c7bfb1"/></linearGradient>
+    <radialGradient id="ball" cx="32%" cy="25%" r="78%"><stop offset="0%" stop-color="#ffffff"/><stop offset="52%" stop-color="#fffdf6"/><stop offset="95%" stop-color="#d4cbbb"/></radialGradient>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M37 5H43V11H49V16H43V25H37V16H31V11H37Z" fill="url(#body)" stroke="#272726" stroke-width="2.4"/>
+    <path d="M40 19Q27 25 33 42H47Q53 25 40 19Z" fill="url(#ball)" stroke="#272726" stroke-width="2.4"/>
+    <path d="M22 48C4 29 18 14 33 28Q39 33 40 42Q41 33 47 28C62 14 76 29 58 48Q54 54 60 64H20Q26 54 22 48Z" fill="url(#body)" stroke="#272726" stroke-width="2.4"/>
+    <path d="M22 48Q40 42 58 48M23 54Q40 49 57 54" fill="none" stroke="#48423b" stroke-width="2.1"/>
+    <path d="M18 62 Q40 60 62 62 Q67 64 67 69 L67 71 Q40 73 13 71 L13 69 Q13 64 18 62Z" fill="url(#body)" stroke="#272726" stroke-width="2.4"/>
+    <path d="M16 67 Q40 65 64 67" fill="none" stroke="#b0a797" stroke-width="1.35"/>
+  </g>
+</svg>

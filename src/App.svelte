@@ -6,6 +6,7 @@
   import ProgressView from './lib/views/ProgressView.svelte'
   import GamesView from './lib/views/GamesView.svelte'
   import SettingsView from './lib/views/SettingsView.svelte'
+  import AssessmentView from './lib/views/AssessmentView.svelte'
   import DiagnosisView from './lib/views/DiagnosisView.svelte'
   import SyncStatus from './lib/components/SyncStatus.svelte'
   import { applyUpdate } from './lib/update'
@@ -25,7 +26,7 @@
     { id: 'settings', key: 'nav.settings' }
   ]
 
-  const viewTitle: Record<View, string> = {"train":"nav.train","session":"session.pageTitle","diagnosis":"diagnosis.title","progress":"nav.progress","games":"nav.games","settings":"nav.settings"} as Record<View, string>
+  const viewTitle: Record<View, string> = {"train":"nav.train","session":"session.pageTitle","diagnosis":"diagnosis.title","assessment":"match.title","progress":"nav.progress","games":"nav.games","settings":"nav.settings"} as Record<View, string>
   let firstView = true
   // Announce the screen change: update the title and move the focus to the new heading.
   $effect(() => {
@@ -106,7 +107,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <button class="brand" type="button" onclick={() => nav('train')} aria-label={t('app.title') + ' — ' + t('nav.train')}>
-        <img class="brand-mark" src="/pieces/picidae/wN.svg" alt="" aria-hidden="true" />
+        <img class="brand-mark" src="/icon.svg" alt="" aria-hidden="true" />
         <span>{t('app.title')}</span>
       </button>
       <span class="topbar-status"><SyncStatus compact /></span>
@@ -114,10 +115,21 @@
         {#each tabs as tab (tab.id)}
           <button
             type="button"
-            class={app.view === tab.id || (tab.id === 'train' && (app.view === 'session' || app.view === 'diagnosis')) ? 'active' : ''}
+            class={app.view === tab.id || (tab.id === 'train' && (app.view === 'session' || app.view === 'assessment' || app.view === 'diagnosis')) ? 'active' : ''}
             aria-current={app.view === tab.id ? 'page' : undefined}
             onclick={() => nav(tab.id)}
           >
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              {#if tab.id === 'train'}
+                <path d="M4 20h16l-2-4H6zM7 16c1-2 3-4 3-6a4 4 0 1 1 4 0c0 2 2 4 3 6M9 10h6"/>
+              {:else if tab.id === 'progress'}
+                <path d="M4 19V13m7 6V8m7 11V4"/>
+              {:else if tab.id === 'games'}
+                <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>
+              {:else}
+                <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+              {/if}
+            </svg>
             {t(tab.key)}
           </button>
         {/each}
@@ -148,6 +160,8 @@
         <TrainView />
       {:else if app.view === 'session'}
         <SessionView />
+      {:else if app.view === 'assessment'}
+        <AssessmentView />
       {:else if app.view === 'diagnosis'}
         <DiagnosisView />
       {:else if app.view === 'progress'}

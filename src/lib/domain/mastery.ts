@@ -266,7 +266,7 @@ export function updateCompetency(prev: CompetencyState, input: AttemptInput, ban
   if (firstTryNoHelp) {
     ev.firstTryNoHelp += 1
     if (!ev.noHelpBands.includes(band)) ev.noHelpBands.push(band)
-    if (input.wasNew) {
+    if (input.wasNew && !ex.openingLine && !ex.themes.includes('firstCapture')) {
       ev.novelFirstTryNoHelp += 1
       if (!ev.novelNoHelpBands.includes(band)) ev.novelNoHelpBands.push(band)
     }
@@ -358,6 +358,11 @@ export function revertGameEvidence(state: LearnerState, evidence: { competencyId
 }
 
 export function isAssumed(state: LearnerState, id: string): boolean {
+  if (id === 'rules.movement' || id === 'rules.check') {
+    if (state.diagnostic?.ruleKnowledge === 'solid') return true
+    if (id === 'rules.movement' && state.diagnostic?.ruleKnowledge === 'basic') return true
+    if (state.games.some((g) => g.learnerSide && (g.learnerMoves ?? 0) > 0)) return true
+  }
   return !!state.placement?.assumed.includes(id)
 }
 

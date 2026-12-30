@@ -103,7 +103,10 @@ export function buildHints(ex: Exercise, currentFen: string, expectedUci: string
   const cue = theme ? themeCue(theme) : null
   const generic = !cue || cue.es === themeCue('').es
   const concrete = expectedUci ? moveKindCue(currentFen, expectedUci) : null
-  if (ex.hint) hints.push({ text: ex.hint, moves: [] })
+  if (ex.openingLine) {
+    const step = Number(currentFen.split(' ')[5]) - Number(ex.fen.split(' ')[5])
+    hints.push({ text: ex.openingLine.goals[step] ?? ex.explanation, moves: [] })
+  } else if (ex.hint) hints.push({ text: ex.hint, moves: [] })
   else if (!generic && cue) hints.push({ text: cue, moves: [] })
   else if (concrete) hints.push({ text: concrete, moves: [] })
   else hints.push({ text: { es: 'Revisa las jugadas forzadas: jaques, capturas y amenazas.', en: 'Review forcing moves: checks, captures and threats.' }, moves: [] })
@@ -203,6 +206,19 @@ export function describeConsequence(fenBefore: string, uci: string, themes: stri
   return null
 }
 
+export function choiceFeedback(ex: Exercise, selected: number): LText[] {
+  if (ex.themes.includes('mobility') && ex.choice) {
+    const chosen = Number(ex.choice.options[selected]?.en)
+    const correct = Number(ex.choice.options[ex.choice.correct[0]!]?.en)
+    return [chosen < correct
+      ? { es: 'Hay más destinos. Busca también las capturas.', en: 'There are more destinations. Check for captures too.' }
+      : { es: 'Hay menos destinos. Descarta las casillas ocupadas por tus piezas y las jugadas que dejan al rey en jaque.', en: 'There are fewer destinations. Rule out friendly pieces and moves that leave your king in check.' }]
+  }
+  if (ex.themes.includes('kingStatus')) return [{ es: '¿Alguien ataca al rey? Después, busca si queda alguna jugada legal.', en: 'Is the king under attack? Then check if any legal move is left.' }]
+  if (ex.themes.includes('hangingPiece')) return [{ es: 'Mira qué puede capturar el rival y quién defiende cada pieza.', en: 'Look at what your opponent can take and who guards each piece.' }]
+  return []
+}
+
 export function describeWrongMove(ex: Exercise, currentFen: string, wrongUci: string, expectedUci: string, attemptNumber: number): FeedbackResult {
   const mine = moveRef(currentFen, wrongUci, 'mine')
   if (!mine) {
@@ -213,14 +229,27 @@ export function describeWrongMove(ex: Exercise, currentFen: string, wrongUci: st
       arrows: []
     }
   }
+  if (ex.openingLine) {
+    const best = moveRef(currentFen, expectedUci, 'best')
+    const step = Number(currentFen.split(' ')[5]) - Number(ex.fen.split(' ')[5])
+    const goal = ex.openingLine.goals[step] ?? ex.explanation
+    if (attemptNumber >= 2 && best) return { kind: 'solution', lines: [{ es: 'En esta variante se juega {m0}.', en: 'This line uses {m0}.' }, goal], moves: [best], arrows: [arrowOfRef(best)] }
+    return { kind: 'incorrect', lines: [goal], moves: [mine], arrows: [arrowOfRef(mine)] }
+  }
+  if (ex.themes.includes('firstCapture') || ex.themes.includes('captureTest')) {
+    const best = moveRef(currentFen, expectedUci, 'best')
+    if (attemptNumber >= 2 && best) return withExplanation('solution', { es: 'Para capturar, juega {m0}.', en: 'To take the pawn, play {m0}.' }, ex, [best])
+    const line = { es: 'El peón sigue ahí. Para capturarlo, termina en su casilla.', en: 'The pawn is still there. Land on its square to take it.' }
+    return { kind: 'incorrect', lines: [line], moves: [mine], arrows: [arrowOfRef(mine)] }
+  }
   const moves: MoveRef[] = []
   let head = describeConsequence(currentFen, wrongUci, ex.themes, moves)
   if (!head) {
     const a = pushRef(moves, mine)
     head =
       attemptNumber >= 2
-        ? { es: a + ' deja escapar una jugada claramente mejor.', en: a + ' lets a clearly better move slip away.' }
-        : { es: a + ' deja escapar una jugada claramente mejor. Busca qué puedes ganar o qué amenaza tienes que evitar.', en: a + ' lets a clearly better move slip away. Look for what you can win or which threat you must stop.' }
+        ? { es: a + ' no coincide con la línea del ejercicio.', en: a + ' is outside the exercise line.' }
+        : { es: a + ' no coincide con la línea del ejercicio. Busca qué puedes ganar o qué amenaza tienes que evitar.', en: a + ' is outside the exercise line. Look for what you can win or which threat you must stop.' }
   }
   const lines: LText[] = [head]
   if (attemptNumber >= 2) {

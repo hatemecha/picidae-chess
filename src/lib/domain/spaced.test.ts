@@ -21,6 +21,7 @@ describe('FSRS wrapper', () => {
     expect(gradeForAttempt(0.5, true, 10, 40)).toBe(GRADE_HARD)
     expect(gradeForAttempt(1, false, 35, 40)).toBe(GRADE_GOOD)
     expect(gradeForAttempt(1, false, 10, 40)).toBe(GRADE_EASY)
+    expect(gradeForAttempt(1, false, 10, 40, true)).toBe(GRADE_GOOD)
   })
 
   it('creates a card and schedules reviews into the future', async () => {

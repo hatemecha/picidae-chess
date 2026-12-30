@@ -2,7 +2,7 @@
 // Validates every seed exercise with chess.js and checks engine agreement with Stockfish (native).
 // Usage: STOCKFISH_PATH=/path/to/stockfish npm run exercises:verify [-- --depth 10]
 import { BASE_EXERCISES } from '../src/lib/content'
-import { validateExercise, acceptedFirstMoves, applyUci, sideToMove } from '../src/lib/domain/chessTools'
+import { validateExercise, legalMoves, moveToUci, acceptedFirstMoves, applyUci, sideToMove } from '../src/lib/domain/chessTools'
 import { StockfishNative } from './stockfish-native.mjs'
 import { existsSync } from 'node:fs'
 
@@ -40,10 +40,37 @@ function lineInAcceptedTop(line, accepted) {
 }
 
 let checked = 0
+let capturesChecked = 0
 let failures = 0
 const failuresList = []
 
 for (const ex of BASE_EXERCISES) {
+  if (ex.themes.includes('firstCapture') || ex.themes.includes('captureTest')) {
+    // The stated goal is to capture the pawn, even if Stockfish prefers to avoid a drawn ending.
+    capturesChecked++
+    const captures = legalMoves(ex.fen).filter((m) => m.captured)
+    if (captures.length !== 1 || captures[0].captured !== 'p' || moveToUci(captures[0]) !== ex.solution[0]) {
+      failures++
+      failuresList.push(ex.id + ' must have exactly one capture of the pawn')
+    }
+    continue
+  }
+  if (ex.openingLine) {
+    // Repertoire lines promise a sound continuation, including the scripted responses.
+    let fen = ex.fen
+    for (const uci of ex.solution) {
+      const { lines } = await engine.analyze(fen, { depth: Math.max(DEPTH, 14), multipv: 8 })
+      const best = lines[0]?.score.cp
+      const played = lines.find((l) => l.pv[0] === uci)?.score.cp
+      checked++
+      if (best == null || played == null || best - played > 50) {
+        failures++
+        failuresList.push(ex.id + ' ' + uci + ' scores ' + played + ' vs best ' + best)
+      }
+      fen = applyUci(fen, uci).fen
+    }
+    continue
+  }
   if (ex.kind === 'play') {
     const res = await engine.analyze(ex.fen, { depth: Math.max(DEPTH, 12), multipv: 1 })
     const top = res.lines[0]
@@ -141,6 +168,7 @@ for (const ex of BASE_EXERCISES) {
 }
 
 engine.quit()
+console.log('Unique capture checks:', capturesChecked)
 console.log('Engine validation at depth ' + DEPTH + ':', checked - failures, '/', checked, 'ok')
 for (const f of failuresList.slice(0, 60)) console.log('  MISMATCH', f)
 if (failures > 0) {

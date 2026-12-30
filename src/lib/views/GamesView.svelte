@@ -1,12 +1,14 @@
 <script lang="ts">
+  import { Chess } from 'chess.js'
+  import { moveToUci } from '../domain/chessTools'
   import { pieceSrc } from '../pieces'
   import Board from '../components/Board.svelte'
   import EvalGraph from '../components/EvalGraph.svelte'
   import AccountLink from '../components/AccountLink.svelte'
   import SyncStatus from '../components/SyncStatus.svelte'
-  import { app, addGames, deleteGame, persistSoon, setGameSide, setView, storeAnalyzedGame, updateSettings } from '../state.svelte'
+  import { app, addGames, beginReviewSession, deleteGame, persistSoon, setGameSide, setView, storeAnalyzedGame, updateSettings } from '../state.svelte'
   import { analyzePending, sync, syncNow, unlinkAccount, type AccountKind } from '../sync.svelte'
-  import { t, pick, tn } from '../i18n/index.svelte'
+  import { t, pick, tn, formatNumber } from '../i18n/index.svelte'
   import { analyzePgn, createEngineCache } from '../domain/analysis'
   import { gameFromPgn, splitPgnGames } from '../domain/games'
   import type { AnalyzedError, GameRecord } from '../domain/types'
@@ -108,7 +110,7 @@
     if (game.learnerResult === 'win') return { text: t('games.result.win'), cls: 'res res-win' }
     if (game.learnerResult === 'loss') return { text: t('games.result.loss'), cls: 'res res-loss' }
     if (game.learnerResult === 'draw') return { text: t('games.result.draw'), cls: 'res res-draw' }
-    return { text: game.result, cls: 'res' }
+    return { text: game.result === '*' ? t('match.partial') : game.result, cls: 'res' }
   }
 
   function clock(sec: number | undefined): string {
@@ -124,11 +126,35 @@
     return 'count subtle'
   }
 
+  const currentGame = $derived(games.find((g) => g.id === expandedGame))
+  const history = $derived.by(() => {
+    const c = new Chess()
+    if (currentGame?.analyzedAt) {
+      try { c.loadPgn(currentGame.pgn) } catch { return [] }
+    }
+    return c.history({ verbose: true })
+  })
+  const ply = $derived(currentGame ? selected[currentGame.id] ?? (currentGame.learnerSide === 'b' ? 1 : 0) : 0)
+  const turn = $derived(history[ply])
+  const played = $derived(turn ? moveRef(turn.before, moveToUci(turn), 'mine') : null)
+  const best = $derived(turn && currentGame?.bestMoves?.[ply] ? moveRef(turn.before, currentGame.bestMoves[ply]!, 'best') : null)
+  const seconds = $derived.by(() => {
+    const g = currentGame
+    if (!g) return
+    if (g.moveSeconds) return g.moveSeconds[Math.floor(ply / 2)]
+    const prev = ply >= 2 ? g.clockSeries?.[ply - 2] : g.clockInitialSec
+    const left = g.clockSeries?.[ply]
+    if (prev !== undefined && left !== undefined) return Math.max(0, prev - left + (ply >= 2 ? g.clockIncrementSec ?? 0 : 0))
+  })
+  function browse(game: GameRecord, index: number) {
+    clearPreview()
+    selected = { ...selected, [game.id]: index }
+  }
   function toggle(game: GameRecord) {
     clearPreview()
     expandedGame = expandedGame === game.id ? null : game.id
     const errs = learnerErrors(game)
-    if (expandedGame && selected[game.id] === undefined && errs.length > 0) selected = { ...selected, [game.id]: errs[0]!.ply }
+    if (expandedGame && selected[game.id] === undefined) browse(game, errs[0]?.ply ?? (game.learnerSide === 'b' ? 1 : 0))
   }
 
   /** The learner's costliest mistake in a game, for the list row. */
@@ -157,10 +183,9 @@
 
   function selectPly(game: GameRecord, ply: number) {
     clearPreview()
-    const errs = learnerErrors(game)
-    // Snap to the nearest learner error so the board always shows something actionable.
-    const nearest = [...errs].sort((a, b) => Math.abs(a.ply - ply) - Math.abs(b.ply - ply))[0]
-    if (nearest) selected = { ...selected, [game.id]: nearest.ply }
+    const first = game.learnerSide === 'b' ? 1 : 0
+    const own = Math.max(first, ply - (ply % 2 === first ? 0 : 1))
+    if (history[own]) browse(game, own)
   }
 
   function arrowsFor(err: AnalyzedError) {
@@ -330,11 +355,41 @@
                       series={game.evalSeries}
                       side={game.learnerSide ?? 'w'}
                       markers={errs.map((e) => ({ ply: e.ply, kind: e.classification }))}
-                      selectedPly={err ? err.ply : null}
+                      selectedPly={ply}
                       onSelect={(ply) => selectPly(game, ply)}
                     />
                   {/if}
-                  {#if errs.length === 0}
+                  {#if game.learnerSide && turn && played}
+                    <div class="row-between">
+                      <div class="row">
+                        <button class="btn btn-sm" aria-label={t('match.prev')} disabled={ply < 2} onclick={() => browse(game, ply - 2)}>‹</button>
+                        <strong class="num">{t('match.move', { n: Math.floor(ply / 2) + 1 })} / {game.learnerMoves}</strong>
+                        <button class="btn btn-sm" aria-label={t('match.next')} disabled={ply + 2 >= history.length} onclick={() => browse(game, ply + 2)}>›</button>
+                      </div>
+                      {#if seconds !== undefined}<span class="num small">{t('match.time', { n: formatNumber(seconds, 1) })}</span>{/if}
+                    </div>
+                    {#if game.evalSeries?.[ply + 1] !== undefined}
+                      {const sign = $derived(game.learnerSide === 'w' ? 1 : -1)}
+                      <p class="small subtle num">{t('match.score')} · {formatNumber(game.evalSeries[ply]! * sign / 100, 2)} → {formatNumber(game.evalSeries[ply + 1]! * sign / 100, 2)}</p>
+                    {/if}
+                  {/if}
+                  {#if !err && played && turn && game.learnerSide}
+                    <div class="review-grid">
+                      <div class="review-board">
+                        <Board fen={turn.before} orientation={game.learnerSide} interactive={false} disabled
+                          lastMove={turn} arrows={best && best.uci !== played.uci ? [{ from: best.uci.slice(0, 2), to: best.uci.slice(2, 4), color: 'green' }] : []}
+                          showCoordinates={app.learner.settings.showCoordinates} />
+                      </div>
+                      <div class="stack-sm" aria-live="polite">
+                        <p>{t('match.played')} · {moveWords(played, app.learner.settings.lang)}</p>
+                        <p class="small subtle">{t(best?.uci === played.uci ? 'match.same' : 'match.noFlag')}</p>
+                        {#if best && best.uci !== played.uci}
+                          <p>{t('match.best')} · {moveWords(best, app.learner.settings.lang)}</p>
+                        {/if}
+                        {#if errs.length}<button class="btn btn-sm" onclick={() => browse(game, errs[0]!.ply)}>{t('games.nextError')}</button>{/if}
+                      </div>
+                    </div>
+                  {:else if errs.length === 0}
                     <p class="small subtle">{t('games.noErrors')}</p>
                   {:else if err}
                     <div class="review-grid">
@@ -377,7 +432,7 @@
                         {/if}
                         {#if err.clockLeftSec !== undefined}
                           <p class="tiny subtle">
-                            {[t('games.error.clock', { left: clock(err.clockLeftSec) }), err.timeSpentSec !== undefined ? t('games.error.spent', { spent: clock(err.timeSpentSec) }) : ''].filter(Boolean).join(' · ')}
+                            {t('games.error.clock', { left: clock(err.clockLeftSec) })}
                           </p>
                         {/if}
                         {#if review && review.line.length > 1}
@@ -405,6 +460,11 @@
                   <p class="small subtle">{t('games.waitingAnalysis')}</p>
                 {/if}
                 <div class="row review-actions">
+                  {#if game.analyzedAt && errs.length && !app.learner.activeSession}
+                    <button class="btn btn-primary" onclick={() => beginReviewSession(errs.map((e) => 'personal-' + game.id + '-' + e.ply))}>{t('match.drill')}</button>
+                  {:else if game.source === 'assessment'}
+                    <button class="btn btn-primary" onclick={() => setView('train')}>{t('diagnosis.goTrain')}</button>
+                  {/if}
                   {#if game.url}
                     <a class="btn btn-ghost btn-sm" href={game.url} target="_blank" rel="noopener noreferrer">{t('games.openSource')}</a>
                   {/if}

@@ -1,3 +1,4 @@
+import { repertoire } from '../content/openings'
 import { COMPETENCIES, centrality, getCompetency, topoOrder } from './competencies'
 import {
   clamp,
@@ -91,7 +92,8 @@ export function chooseFocus(
     arr.push(ex)
     pools.set(ex.competencyId, arr)
   }
-  const eligible = priorities.filter((p) => p.prerequisiteReady && p.hasPool)
+  const eligible = priorities.filter((p) => p.prerequisiteReady && p.hasPool &&
+    !(p.assumed && p.competencyId.startsWith('rules.')))
   const byScore = (a: PriorityBreakdown, b: PriorityBreakdown) => b.score - a.score || a.competencyId.localeCompare(b.competencyId)
 
   const needsWork = (p: PriorityBreakdown): boolean => {
@@ -165,6 +167,8 @@ export function buildSessionPlan(
   const budgetSec = clampedMinutes * 60
   const pool = allExercises(state, baseExercises)
   const byId = new Map(pool.map((ex) => [ex.id, ex]))
+  const lines = baseExercises.filter((e) => e.openingLine)
+  baseExercises = baseExercises.filter((e) => !e.openingLine && !(e.competencyId.startsWith('rules.') && isAssumed(state, e.competencyId)))
   const gameNeeds = options.gameNeeds ?? needWeights(buildProfile(state.games))
   const cardDue = (id: string) => {
     const card = state.cards[id]
@@ -201,6 +205,15 @@ export function buildSessionPlan(
   }
 
   // 1. Personal errors from the learner's own games (highest priority; more with longer sessions).
+  const repetitions = new Map<string, Set<string>>()
+  for (const ex of state.personalExercises) {
+    const key = ex.fen.split(' ', 4).join(' ')
+    const games = repetitions.get(key) ?? new Set<string>()
+    games.add(ex.origin.gameId)
+    repetitions.set(key, games)
+  }
+  const repeated = (ex: Exercise) => repetitions.get(ex.fen.split(' ', 4).join(' '))?.size ?? 0
+  const seenPositions = new Set<string>()
   const personalMax = clamp(Math.floor(clampedMinutes / 6), 2, 6)
   const personal = state.personalExercises
     .filter((p) => {
@@ -210,19 +223,57 @@ export function buildSessionPlan(
     .sort((a, b) => {
       const na = gameNeeds.get(a.competencyId) ?? 0
       const nb = gameNeeds.get(b.competencyId) ?? 0
-      return nb - na || (b.origin?.centipawnLoss ?? 0) - (a.origin?.centipawnLoss ?? 0) || a.id.localeCompare(b.id)
+      return repeated(b) - repeated(a) || nb - na || (b.origin?.centipawnLoss ?? 0) - (a.origin?.centipawnLoss ?? 0) || a.id.localeCompare(b.id)
     })
     // The same mistake repeated in several games is one exercise per session, not several identical ones in a row.
-    .filter((ex, i, list) => list.findIndex((o) => o.fen === ex.fen && o.solution[0] === ex.solution[0]) === i)
+    .filter((ex) => {
+      const key = ex.fen.split(' ', 4).join(' ')
+      if (seenPositions.has(key)) return false
+      seenPositions.add(key)
+      return true
+    })
     .slice(0, personalMax)
   personal.forEach((ex, i) => add(ex, 'personal', 100 - i * 4, 'personal'))
   if (personal.length > 0) rationale.push({ key: 'rationale.personal', params: { count: personal.length } })
+
+  const missed = new Set(state.diagnostic?.missedIds ?? [])
+  for (const id of missed) {
+    const ex = byId.get(id)
+    if (ex && !state.cards[id]) add(ex, 'review', 94)
+  }
+
+  const knowsMoves = isAssumed(state, 'rules.movement')
+  const openings = repertoire(state.games, lines)
+  if (!openings.length && knowsMoves) {
+    const side = state.games.find((g) => g.learnerSide)?.learnerSide ?? 'w'
+    openings.push(...lines.filter((e) => e.side === side))
+  }
+  const opening = lines.filter((e) => cardDue(e.id)).sort((a, b) => dueTime(state.cards[a.id]!) - dueTime(state.cards[b.id]!))[0]
+    ?? openings.find((e) => !state.cards[e.id])
+  if (opening) {
+    add(opening, 'strategy', 97)
+    // The Italian strategy example is already played inside the guided Italian line.
+    const choices = baseExercises.filter((e) => e.competencyId === 'opening.principles' && e.alternatives?.length &&
+      !(opening.id === 'line-italian' && e.id === 'strategy-opening-1') && !state.cards[e.id] && !missed.has(e.id))
+    const transfer = byDistance(choices, targetRatingFor(state, 'opening.principles'))[0]
+    if (transfer) add(transfer, 'application', 92)
+  }
+
+  // A new position on the same skill tests more than recall of the original move.
+  const source = personal[0] ?? (state.diagnostic?.missedIds ?? []).map((id) => byId.get(id)).find((e) => e && !state.cards[e.id])
+  if (source && source.competencyId !== focus.competencyId) {
+    const examples = baseExercises.filter((e) => e.competencyId === source.competencyId && e.kind === source.kind &&
+      e.fen !== source.fen && !state.cards[e.id] && !state.exerciseStats[e.id] && !missed.has(e.id))
+    const example = byDistance(examples, targetRatingFor(state, source.competencyId))[0]
+    if (example) add(example, 'application', 93)
+  }
 
   // 2. Due reviews and retention checks.
   const dueItems = Object.entries(state.cards)
     .map(([id, card]) => ({ ex: byId.get(id), card }))
     .filter((x): x is { ex: Exercise; card: NonNullable<typeof x.card> } => !!x.ex && isDue(x.card, now))
-    .filter((x) => x.ex.source.name !== 'personal')
+    .filter((x) => x.ex.source.name !== 'personal' && !x.ex.openingLine &&
+      (!x.ex.competencyId.startsWith('rules.') || !isAssumed(state, x.ex.competencyId) || missed.has(x.ex.id)))
     .sort((a, b) => dueTime(a.card) - dueTime(b.card) || a.ex.id.localeCompare(b.ex.id))
   const dueRetention = dueItems.filter((x) => {
     const st = state.competencies[x.ex.competencyId]
@@ -245,6 +296,9 @@ export function buildSessionPlan(
   }
   addDue(dueRetention, 'retention', 2 * dueScale, 86)
   addDue(dueReview, 'review', 3 * dueScale, 82)
+
+  const introduction = !state.placement && !state.diagnostic && focus.competencyId === 'rules.movement'
+    && !focusState?.attempts && clampedMinutes <= 5
 
   // 3. Focus blocks.
   if (focusComp && focus.competencyId) {
@@ -269,11 +323,14 @@ export function buildSessionPlan(
         : pickMode(compEx).sort((a, b) => a.rating - b.rating || a.id.localeCompare(b.id))
       // Guided items fill roughly 40 % of the session (beginner drills are short).
       const avgSec = modePool.length > 0 ? modePool.slice(0, 6).reduce((s, e) => s + expectedDurationSec(e), 0) / Math.min(6, modePool.length) : 60
-      const learnCount = clamp(Math.round((budgetSec * 0.4) / Math.max(15, avgSec)), 2, 10)
-      const learn = modePool.slice(0, learnCount)
+      const learnCount = clamp(Math.round((budgetSec * 0.4) / Math.max(15, avgSec)), 2, knowsMoves ? 3 : 10)
+      const guided = modePool.filter((e) => e.themes.includes('firstCapture'))
+      const learn = introduction && guided.length ? guided : modePool.filter((e) => !usedIds.has(e.id)).slice(0, learnCount)
       learn.forEach((ex, i) => add(ex, 'learn', 96 - i * 2))
       rationale.push({ key: 'rationale.learn', params: { count: learn.length } })
-      const next = byDistance(modePool.filter((e) => !usedIds.has(e.id)), targetRating)[0]
+      const next = introduction && guided.length
+        ? modePool.find((e) => e.themes.includes('captureTest'))
+        : byDistance(modePool.filter((e) => !usedIds.has(e.id)), targetRating)[0]
       if (next) add(next, 'application', 58)
     } else {
       const failedItems = compEx.filter((ex) => st?.items[ex.id] && st.items[ex.id]!.lastOutcome < 0.75)
@@ -352,7 +409,7 @@ export function buildSessionPlan(
   if (mixedCount > 0) rationale.push({ key: 'rationale.mixed', params: { count: secondary.length } })
 
   // 5. Next concept previews for learners still building the basics.
-  if (focusId && focus.reason === 'new') {
+  if (focusId && focus.reason === 'new' && !introduction) {
     const satisfied = (id: string) =>
       id === focusId || isAssumed(state, id) || (!!state.competencies[id] && state.competencies[id]!.stage !== 'unseen')
     const order = topoOrder()
@@ -366,7 +423,7 @@ export function buildSessionPlan(
           baseExercises.some((e) => e.competencyId === c.id)
       )
       .slice(0, clampedMinutes >= 10 ? 3 : 2)
-    const perConcept = clamp(Math.floor(clampedMinutes / 3), 3, 8)
+    const perConcept = knowsMoves ? 2 : clamp(Math.floor(clampedMinutes / 3), 3, 8)
     nextConcepts.forEach((next, ni) => {
       const target = targetRatingFor(state, next.id)
       const pool = baseExercises.filter((e) => e.competencyId === next.id && e.kind !== 'play')
@@ -390,6 +447,7 @@ export function buildSessionPlan(
     usedSec += cand.item.estimatedSec
   }
 
+  if (opening && chosenIds.has(opening.id)) rationale.push({ key: 'rationale.opening' })
   const blockOrder: BlockType[] = ['review', 'retention', 'personal', 'learn', 'woodpecker', 'practice', 'strategy', 'play', 'application', 'mixed']
   const blockMap = new Map<string, SessionBlock>()
   for (const cand of [...candidates].sort((a, b) => a.order - b.order)) {
@@ -397,11 +455,15 @@ export function buildSessionPlan(
     const type = cand.item.block
     const compId =
       type === 'personal' ? 'personal' : type === 'mixed' ? 'mixed' : type === 'review' || type === 'retention' ? 'general' : cand.item.competencyId ?? focusId ?? 'general'
-    const key = type + '|' + compId
+    const key = type + '|' + compId + (byId.get(cand.item.exerciseId)?.openingLine ? '|line' : '')
     let block = blockMap.get(key)
     if (!block) {
       block = { type, competencyId: compId, ...blockMeta(type, compId), items: [], estimatedSec: 0 }
-      // «Lo que más fallas» is only true when there is evidence; a new or maintained concept says so.
+      if (type === 'strategy' && byId.get(cand.item.exerciseId)?.openingLine) {
+        block.titleKey = 'block.opening'
+        block.reasonKey = 'reason.opening'
+      }
+      // «Lo que más fallas» is only true when there is evidence.
       if (type === 'practice' && compId === focusId && (focus.reason === 'new' || focus.reason === 'maintenance')) block.reasonKey = 'reason.practice.' + focus.reason
       blockMap.set(key, block)
     }
@@ -409,6 +471,9 @@ export function buildSessionPlan(
     block.estimatedSec += cand.item.estimatedSec
   }
   const rank = (b: SessionBlock) => {
+    if (b.type === 'personal') return -2
+    if (b.titleKey === 'block.opening') return -1
+    if (opening && b.type === 'application' && b.competencyId === 'opening.principles') return 1.5
     // The next-concept preview goes after the focus work.
     const base = blockOrder.indexOf(b.type)
     return b.type === 'learn' && b.competencyId !== focusId ? blockOrder.length : base

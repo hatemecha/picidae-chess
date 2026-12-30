@@ -21,8 +21,8 @@ colors:
   danger-light: "#a73b2a"
   amber-light: "#85600f"
   info-light: "#2c62a8"
-  board-light-square: "#dfe3d7"
-  board-dark-square: "#86a092"
+  board-light-square: "#e9e9d9"
+  board-dark-square: "#81a396"
   board-ink: "#17211c"
   legal-dot: "rgba(21, 110, 75, 0.55)"
   check-ring: "rgba(215, 67, 47, 0.8)"
@@ -131,7 +131,7 @@ Una paleta verde-grisácea y neutra donde el verde es la acción y el acierto, y
 ### Neutral
 - **Fondo** (#121618, #f6f5f1) y **superficie** (#1a1f22, #fcfbf8): lienzo y tarjetas; `surface-2/3` para hundidos y controles.
 - **Tinta** (#e7eae6, #1b211e) y **atenuado** (#9ba6a1, #5f6964): texto principal y secundario, siempre ≥ 4,5:1.
-- **Tablero** (#dfe3d7 casilla clara, #86a092 oscura en tema oscuro; #eae7df y #9db0a6 en tema claro); las coordenadas usan una tinta oscura sólida (#17211c). Las jugadas legales se marcan con un punto verde translúcido con un borde oscuro fino, y el rey en jaque con un halo rojo. El foco de teclado de una casilla es un anillo de dos tonos (la tinta de las coordenadas por fuera y la casilla clara por dentro) para verse sobre cualquier casilla.
+- **Tablero** (#e9e9d9 casilla clara, #81a396 oscura en tema oscuro; #eae7df y #89a99d en tema claro); las coordenadas usan una tinta oscura sólida (#17211c). Las jugadas legales se marcan con un punto verde translúcido con un borde oscuro fino, y el rey en jaque con un halo rojo. El foco de teclado de una casilla es un anillo de dos tonos (la tinta de las coordenadas por fuera y la casilla clara por dentro) para verse sobre cualquier casilla.
 - **Familias de concepto** (`--d-*`): un tono estable por dominio (reglas, visión, táctica, cálculo, defensa, apertura, posicional, final, reloj), mostrado como punto junto al nombre.
 
 ### Named Rules
@@ -173,7 +173,9 @@ Radios contenidos: 3 px (`--radius-xs`) para barras, medidores y marcas pequeña
 
 - **Botón primario:** verde sólido con tinta oscura, 9×15 px, un solo uno por contexto. **Secundario:** superficie con borde fuerte. **Ghost** para acciones terciarias; **danger** solo para borrar o descartar y siempre con confirmación.
 - **Tarjeta:** superficie con borde de 1 px y 22 px de relleno; no se anidan.
-- **Piezas:** cburnett. Opcionalmente (Ajustes, desactivado por defecto para no cambiar la pieza más difícil de reconocer), los caballos se dibujan como pájaros carpinteros, la familia Picidae que da nombre a la app: el mismo cuerpo, cuello, base, trazo de 1,5, rellenos y brillo de cburnett, con una cabeza de picamaderos de cresta única barrida hacia atrás y pico recto en cuña. Sin detalles de caricatura: solo ojo y línea del pico. Las piezas siguen siendo monocromas; el logo y el icono son el caballo carpintero blanco sobre el verde de acción.
+- **Piezas:** juego vectorial propio sobre una cuadrícula de 80 unidades. Base curva compartida, contorno oscuro y sombreado sutil en marfil y grafito. Los caballos opcionales y la marca usan un picamaderos de cresta roja, franja facial contrastada y pico largo.
+- **Movimiento:** las jugadas consecutivas se deslizan en 155–270 ms según la distancia. El arrastre no repite el recorrido. El movimiento reducido del sistema o de la aplicación evita el desplazamiento.
+- **Inicio:** tablero de prueba y acceso al análisis en dos columnas equilibradas. En móvil aparecen primero el acceso y las opciones sin cuenta.
 - **Ficha de jugada:** icono de pieza + descripción corta («captura f7, mate»), con nombre accesible completo; al pasar el puntero o enfocarla previsualiza la jugada en el tablero con marco azul; al pulsarla se fija hasta «Volver a la posición».
 - **Tablero:** casillas accesibles con teclado (una sola parada de Tab, flechas y Enter), flechas rojo/verde/azul con leyenda, casilla de última jugada en amarillo y pista 2 marcada en ámbar.
 - **Retroalimentación:** tarjeta con icono SVG (no unicode) y color según el resultado; la solución se recorre paso a paso.

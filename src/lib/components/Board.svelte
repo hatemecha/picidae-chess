@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { pieceSrc } from '../pieces'
   import { Chess, type Square } from 'chess.js'
   import { t } from '../i18n/index.svelte'
   import { findKing, type GameStatus } from '../domain/chessTools'
-  import { tick } from 'svelte'
+  import { reducedMotion } from '../state.svelte'
 
   type ArrowColor = 'green' | 'red' | 'amber' | 'blue'
   interface Arrow {
@@ -40,7 +40,6 @@
   }: Props = $props()
 
   const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
-  // cburnett piece set (Colin M.L. Burnett, GPLv2+), see THIRD_PARTY_NOTICES.md.
 
   let selected = $state<string | null>(null)
   let cursor = $state<string>('e2')
@@ -58,9 +57,46 @@
   let lastFen = ''
 
   const game = $derived(new Chess(fen))
+  let dropped: string | null = null
+
+  function glide(from: string, to: string, returning = false) {
+    const square = boardEl?.querySelector<HTMLElement>('[data-square="' + to + '"]')
+    const image = square?.querySelector('img')
+    if (!square || !image?.animate || reducedMotion()) return
+    const [x, y] = center(from)
+    const [u, v] = center(to)
+    const size = square.getBoundingClientRect().width
+    const offset = 'translate(' + (x - u) * size + 'px,' + (y - v) * size + 'px)'
+    const motion = returning
+      ? [{ transform: 'none' }, { transform: offset, offset: 0.46 }, { transform: 'none' }]
+      : [{ transform: offset }, { transform: 'none' }]
+    image.getAnimations().filter((a) => a.id === 'piece-move').forEach((a) => a.cancel())
+    const animation = image.animate(motion, {
+      id: 'piece-move',
+      duration: returning ? 360 : 155 + Math.min(115, Math.hypot(x - u, y - v) * 24),
+      easing: returning ? 'ease-in-out' : 'cubic-bezier(.22,.65,.28,1)'
+    })
+    image.style.zIndex = '5'
+    animation.onfinish = () => { image.style.zIndex = '' }
+  }
+
+  // Animate only consecutive legal positions, never a new puzzle or a preview.
+  function animateMove(previous: string, from: string, to: string) {
+    if (reducedMotion()) return
+    const before = new Chess(previous)
+    const piece = before.get(from as Square)
+    const moved = game.get(to as Square)
+    if (!piece || !moved || piece.color !== moved.color || game.get(from as Square)) return
+    const move = before.moves({ square: from as Square, verbose: true }).find((m) => m.after === fen && m.to === to)
+    if (!move) return
+    if (dropped !== from + to) glide(from, to)
+    if (move.isKingsideCastle()) glide('h' + from[1], 'f' + from[1])
+    if (move.isQueensideCastle()) glide('a' + from[1], 'd' + from[1])
+  }
 
   $effect(() => {
     if (lastFen !== fen) {
+      if (lastFen && lastMove) animateMove(lastFen, lastMove.from, lastMove.to)
       lastFen = fen
       selected = null
       pendingPromo = null
@@ -179,7 +215,11 @@
         }
         const m = moves[0]!
         selected = null
+        const previous = fen
         onMove?.(m.from + m.to)
+        void tick().then(() => {
+          if (fen === previous && !dropped) glide(m.to, m.from, true)
+        })
         return
       }
     }
@@ -242,7 +282,12 @@
     const target = squareAt(event.clientX, event.clientY)
     if (target && target !== d.from) {
       selected = d.from
+      dropped = d.from + target
       activate(target)
+      void tick().then(() => {
+        if (game.get(d.from as Square)) glide(target, d.from)
+        dropped = null
+      })
     }
     // Swallow the click that follows a drag.
     suppressClick = true
@@ -345,6 +390,7 @@
             tabindex={interactive && cursor === cell.square ? 0 : -1}
             aria-disabled={!interactive || disabled ? 'true' : undefined}
             aria-label={pieceAria(cell.piece, cell.square) +
+              (marks.includes(cell.square) ? ', ' + t('board.marked') : '') +
               (selected === cell.square ? ', ' + t('board.selected') : '') +
               (legalTargets.has(cell.square) ? ', ' + t('board.legalMove') : '') +
               (checkSquare === cell.square ? ', ' + t('board.checked') : '')}
@@ -477,10 +523,21 @@
     z-index: 3;
   }
   .piece {
-    width: 88%;
-    height: 88%;
+    width: 92%;
+    height: 92%;
+    position: relative;
+    filter: drop-shadow(0 1px 0.5px #101b1a30);
     pointer-events: none;
     -webkit-user-drag: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .square { transition: box-shadow 120ms; }
+    .dot, .capture-ring { animation: target-in 140ms ease-out; }
+    .piece { transition: scale 140ms ease-out; }
+    .selected .piece { scale: 1.07; }
+  }
+  @keyframes target-in {
+    from { opacity: 0; transform: scale(.65); }
   }
   .dragging-from .piece {
     opacity: 0.35;
@@ -546,12 +603,7 @@
     top: 1px;
     left: 2px;
   }
-  .light .coord {
-    color: var(--board-dark-ink);
-  }
-  .dark .coord {
-    color: var(--board-dark-ink);
-  }
+  .coord { color: var(--board-dark-ink); }
   .arrow {
     opacity: 0.88;
   }

@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js'
 import { STATE_VERSION, createCompetencyState, createEmptyState, defaultSettings } from './mastery'
 import type { ActiveSessionState, CompetencyState, ItemEvidence, LearnerState, Placement, Settings, SyncState } from './types'
 
@@ -181,7 +182,22 @@ export function migrateLearnerState(raw: unknown, now: number): LearnerState {
       ? (data.personalExercises as LearnerState['personalExercises'])
       : []
   }
-  if (isObject(data.diagnostic)) state.diagnostic = data.diagnostic as unknown as NonNullable<LearnerState['diagnostic']>
+  if (isObject(data.diagnostic)) {
+    const missed = data.diagnostic.missedIds
+    state.diagnostic = {
+      ...(data.diagnostic as unknown as NonNullable<LearnerState['diagnostic']>),
+      missedIds: Array.isArray(missed) ? missed.filter((id): id is string => typeof id === 'string') : []
+    }
+  }
+  const draft = data.assessment
+  if (isObject(draft) && typeof draft.pgn === 'string' && draft.pgn && (draft.side === 'w' || draft.side === 'b') && Array.isArray(draft.seconds)) {
+    const game = new Chess()
+    game.loadPgn(draft.pgn)
+    const count = game.history({ verbose: true }).filter((m) => m.color === draft.side).length
+    if (count === draft.seconds.length && draft.seconds.every((n) => Number.isFinite(n) && n >= 0)) {
+      state.assessment = { pgn: draft.pgn, side: draft.side, seconds: draft.seconds, pendingMs: num(draft.pendingMs, 0, 0), startedAt: num(draft.startedAt, now) }
+    }
+  }
   const active = validActiveSession(data.activeSession, now)
   if (active) state.activeSession = active
   const placement = normalizePlacement(data.placement)

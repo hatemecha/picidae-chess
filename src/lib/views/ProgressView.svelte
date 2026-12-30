@@ -2,6 +2,7 @@
   import { app, getProfile, openGameError, setView } from '../state.svelte'
   import { t, pick, formatNumber } from '../i18n/index.svelte'
   import { COMPETENCIES, getCompetency, type Competency } from '../domain/competencies'
+  import { recentDecisions } from '../domain/coaching'
   import { isAssumed, stageLabelKey } from '../domain/mastery'
   import { BASE_EXERCISES } from '../content'
   import { MIN_GAMES_FOR_NEEDS, type NeedEvidence } from '../domain/profile'
@@ -166,6 +167,7 @@
         attempts: c.attempts,
         accuracy: c.accuracy,
         avgTimeSec: c.avgTimeSec,
+        recentDecisions: recentDecisions(learner, c.id),
         retention: c.retention,
         gameEvidence: c.gameEvidence,
         distinctItems: itemCount(c),
@@ -216,6 +218,7 @@
             <p class="small subtle" style="margin-top: 6px;">{row.assumed ? t('progress.assumedDetail') : t('progress.noEvidence')}</p>
           {/if}
         {:else}
+          {const recent = $derived(recentDecisions(learner, row.comp.id))}
           <p class="small subtle" style="margin-top: 4px;">{t('stage.' + row.stage + '.desc')}</p>
           <div class="detail-grid">
             <div><div class="tiny subtle">{t('progress.accuracy')}</div><div class="num small">{Math.round(row.c.accuracy * 100)}%</div></div>
@@ -223,8 +226,21 @@
             <div><div class="tiny subtle">{t('progress.noHelpNovel')}</div><div class="num small">{novelCount(row.c)}</div></div>
             <div><div class="tiny subtle">{t('progress.delayedRetention')}</div><div class="num small">{bestDelayed(row.c) > 0 ? formatNumber(bestDelayed(row.c), 0) + ' ' + t('common.days') : '—'}</div></div>
             <div><div class="tiny subtle">{t('progress.gameEvidence')}</div><div class="num small">+{row.c.gameEvidence.positive} / −{row.c.gameEvidence.negative}</div></div>
+            {#if recent.median !== null}
+              <div><div class="tiny subtle">{t('coach.time', { n: recent.timed })}</div><div class="num small">{formatNumber(recent.median, 1)} s</div></div>
+            {/if}
             <div><div class="tiny subtle">{t('progress.estimate')}</div><div class="num small">{formatAbility(row.c)}</div></div>
           </div>
+          {#if recent.count >= 2}
+            <p class="small" style="margin-top: 10px;">
+              {t('coach.recent', { n: recent.count, misses: recent.misses })}
+              {#if recent.repeated}
+                {t('coach.repeated', { reason: t('coach.' + recent.repeated) })} {t('coach.tip.' + recent.repeated)}
+              {:else if recent.later >= 2}
+                {t('coach.later', { n: recent.later })} {t('coach.tip.later')}
+              {/if}
+            </p>
+          {/if}
         {/if}
         {#if row.comp.prerequisites.length > 0}
           <p class="small subtle" style="margin-top: 8px;">{t('progress.prerequisites')}: {row.comp.prerequisites.map((p) => compTitle(p)).join(' · ')}</p>

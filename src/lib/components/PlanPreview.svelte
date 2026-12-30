@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { BASE_EXERCISE_BY_ID } from '../content'
   import type { SessionPlan } from '../domain/types'
   import { getCompetency } from '../domain/competencies'
   import { pick, t, tn } from '../i18n/index.svelte'
@@ -36,14 +37,16 @@
     </div>
     {#if plan.estimatedSec < plan.minutes * 60 * 0.75}<p class="tiny subtle">{t('train.planShort', { minutes: blockMinutes(plan.estimatedSec) })}</p>{/if}
     <ol class="plan-list">
-      {#each plan.blocks as block (block.type + '|' + block.competencyId)}
+      {#each plan.blocks as block (block.titleKey + '|' + block.competencyId)}
         <li class="plan-item">
           <div class="grow">
             <div>
               <span class="plan-block">{t(block.titleKey)}</span>
               <span class="subtle small num"> · {t('train.planBlock', { count: block.items.length, minutes: blockMinutes(block.estimatedSec) })}</span>
             </div>
-            {#if block.type === 'mixed'}
+            {#if block.titleKey === 'block.opening'}
+              <p class="small">{pick(BASE_EXERCISE_BY_ID[block.items[0]!.exerciseId]?.prompt)}</p>
+            {:else if block.type === 'mixed'}
               <div class="concepts small">
                 {#each mixedIds(block) as id (id)}
                   <span class="concept {compDomainClass(id)}"><span class="dom-dot" aria-hidden="true"></span>{compName(id)}</span>

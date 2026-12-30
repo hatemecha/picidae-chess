@@ -14,7 +14,7 @@ Picidae se distribuye bajo **GPL-3.0-or-later** (texto completo en LICENSE). La 
 | ts-fsrs | 6.0.1 | MIT | Planificación FSRS | Conservar aviso de copyright y licencia |
 | Svelte | 5.63 | MIT | Compilado en el bundle | Conservar aviso |
 | Piezas cburnett | Colin M.L. Burnett, vía lichess-org/lila public/piece/cburnett | GPLv2-or-later | 12 SVG sin modificar en public/pieces/cburnett/ | Conservar autoría y licencia (public/pieces/cburnett/README.txt, THIRD_PARTY_NOTICES.md); compatibles con distribuir el conjunto bajo GPL-3.0-or-later |
-| Caballos «pájaro carpintero» | Modificados por Picidae a partir de wN y bN de cburnett | GPL-3.0-or-later (obra derivada de GPLv2+) | public/pieces/picidae/*.svg, public/icon.svg | Conservar la atribución a Colin M.L. Burnett y declarar la modificación (THIRD_PARTY_NOTICES.md) |
+| Piezas actuales y marca | Picidae | GPL-3.0-or-later | public/pieces/classic/*.svg, public/pieces/picidae/*.svg, public/icon.svg | Gráficos vectoriales propios |
 | Lichess puzzle database | database.lichess.org/#puzzles | CC0-1.0 | 1.558 puzzles semilla y ~150 ejercicios básicos derivados de sus posiciones | Sin obligación legal de atribución; se documenta autoría y enlace por transparencia |
 | Vite, Vitest, Playwright, svelte-check, TypeScript, tsx, Testing Library | devDependencies | MIT / Apache-2.0 / BSD | No se distribuyen en producción | Solo afectan al entorno de desarrollo |
 

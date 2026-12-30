@@ -78,7 +78,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 public/pieces/cburnett/*.svg — Copyright Colin M.L. Burnett. Licensed under the GNU General Public License, version 2 or (at your option) any later version. Obtained unmodified from https://github.com/lichess-org/lila/tree/master/public/piece/cburnett, whose COPYING.md attributes the set to "Colin M.L. Burnett, GPLv2+". Picidae distributes them as part of a GPL-3.0-or-later work.
 
-public/pieces/picidae/{wN,bN}.svg and public/icon.svg — woodpecker knights, modified by the Picidae contributors from the cburnett knights above (same body, neck, base, stroke, fills and highlight; a woodpecker head with crest and bill instead of the horse head). As derivative works they are distributed under GPL-3.0-or-later, keeping Colin M.L. Burnett's attribution.
+The current classic set, woodpecker pieces and app icon are original Picidae SVG designs. The unmodified cburnett set above is retained separately.
 
 ## Lichess puzzle database (CC0-1.0)
 

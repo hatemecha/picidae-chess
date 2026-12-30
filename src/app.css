@@ -32,8 +32,8 @@
   --info-soft: rgba(121, 177, 240, 0.13);
   --info-line: rgba(121, 177, 240, 0.45);
   --backdrop: rgba(4, 7, 8, 0.66);
-  --board-light: #dfe3d7;
-  --board-dark: #86a092;
+  --board-light: #e9e9d9;
+  --board-dark: #81a396;
   --board-frame: #0c0f10;
   --d-rules: #aab3ae;
   --d-vision: #67c6d3;
@@ -72,7 +72,7 @@
   --info-line: #a9c1e2;
   --backdrop: rgba(27, 33, 30, 0.4);
   --board-light: #eae7df;
-  --board-dark: #9db0a6;
+  --board-dark: #89a99d;
   --board-frame: #c9c5b9;
   --d-rules: #66706b;
   --d-vision: #177a87;
@@ -178,7 +178,7 @@ html { scrollbar-color: var(--border-strong) transparent; scrollbar-width: thin;
   max-width: 1120px;
   margin: 0 auto;
   padding: 0 20px;
-  min-height: 56px;
+  min-height: 66px;
   display: flex;
   align-items: center;
   gap: 28px;
@@ -193,17 +193,14 @@ html { scrollbar-color: var(--border-strong) transparent; scrollbar-width: thin;
   padding: 4px 8px;
   margin-left: -8px;
   font-weight: 680;
-  font-size: var(--text-lead);
+  font-size: var(--text-title);
   letter-spacing: -0.02em;
   color: var(--ink);
 }
 
 .brand-mark {
-  width: 24px;
-  height: 24px;
-  padding: 2px;
-  border-radius: var(--radius-xs);
-  background: var(--accent);
+  width: 34px;
+  height: 34px;
 }
 
 .topbar-status {
@@ -218,6 +215,10 @@ html { scrollbar-color: var(--border-strong) transparent; scrollbar-width: thin;
 }
 
 .nav button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   border: 0;
   background: none;
   padding: 8px 11px;
@@ -228,8 +229,8 @@ html { scrollbar-color: var(--border-strong) transparent; scrollbar-width: thin;
 }
 
 .nav button:hover { color: var(--ink); background: var(--surface-2); }
-.nav button.active { color: var(--ink); background: var(--accent-soft); }
-.nav button.active::before { content: ''; }
+.nav button.active { color: var(--accent); background: var(--accent-soft); }
+.nav .icon { width: 18px; height: 18px; stroke-width: 1.8; }
 
 .link-btn {
   border: 0;
@@ -493,7 +494,7 @@ html { scroll-padding-top: 68px; }
   .page { padding: 22px 14px calc(var(--bottom-nav) + 32px); }
   .topbar-inner { padding: 0 12px; gap: 10px; min-height: 52px; }
   .topbar-status { display: none; }
-  .nav button { padding: 8px 8px; font-size: var(--text-label); }
+  .nav button { flex-direction: column; gap: 2px; padding: 3px; font-size: var(--text-caption); }
   .card { padding: 16px; }
 }
 @media (max-width: 430px) {
@@ -624,3 +625,11 @@ html { scroll-padding-top: 68px; }
   .board-help { display: none; }
 }
 .choice-mark.wrong-mark { color: var(--danger); }
+
+@media (prefers-reduced-motion: no-preference) {
+  button:not(.square), .input { transition: color 150ms, background-color 150ms, border-color 150ms, box-shadow 150ms; }
+  .feedback, .hint-box, .modal { animation: settle 190ms ease-out; }
+}
+@keyframes settle {
+  from { opacity: 0; transform: translateY(5px); }
+}

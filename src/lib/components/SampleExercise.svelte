@@ -37,9 +37,11 @@
 </script>
 
 <section class="sample" aria-labelledby="sample-title">
-  <h2 id="sample-title" class="card-title">{t('sample.title')}</h2>
+  <div class="row-between"><h2 id="sample-title">{t('sample.title')}</h2>
+    <span class="small subtle">{t('session.turn.w')}</span>
+  </div>
   <div class="board-slot">
-    <Board {fen} interactive={phase !== 'solved'} {lastMove} {onMove} showCoordinates={app.learner.settings.showCoordinates} />
+    <Board {fen} marks={phase === 'wrong' ? ['h5'] : []} interactive={phase !== 'solved'} {lastMove} {onMove} showCoordinates={app.learner.settings.showCoordinates} />
   </div>
   <p class="line" role="status">
     {#if phase === 'solved' && played}
@@ -64,12 +66,13 @@
 <style>
   .sample {
     display: grid;
-    gap: 10px;
+    gap: 13px;
     padding-top: 4px;
   }
   .board-slot {
-    max-width: 360px;
+    width: 100%;
   }
+  h2 { font-size: var(--text-lead); }
   .line {
     font-weight: 560;
   }

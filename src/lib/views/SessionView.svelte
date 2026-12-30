@@ -3,16 +3,18 @@
   import { onMount, onDestroy } from 'svelte'
   import Board from '../components/Board.svelte'
   import { app, beginReviewSession, reducedMotion, exerciseLastMove, finishActiveSession, getExercise, pauseSession, personalContext, recordExerciseAttempt, saveItemProgress, setActiveCursor, setView } from '../state.svelte'
-  import { t, pick, tn } from '../i18n/index.svelte'
+  import { t, pick, tn, formatNumber } from '../i18n/index.svelte'
   import FeedbackIcon from '../components/FeedbackIcon.svelte'
+  import { pieceSrc } from '../pieces'
+  import { readDecision, recentDecisions, REFLECTIONS } from '../domain/coaching'
   import { flattenPlan } from '../domain/planner'
   import MoveText from '../components/MoveText.svelte'
   import { acceptedFirstMoves, applyUci, gameStatus } from '../domain/chessTools'
-  import { buildHints, describeConsequence, describeCorrect, describeWrongMove, withExplanation, type FeedbackArrow, type FeedbackResult, type Hint } from '../domain/feedback'
+  import { buildHints, choiceFeedback, describeConsequence, describeCorrect, describeWrongMove, withExplanation, type FeedbackArrow, type FeedbackResult, type Hint } from '../domain/feedback'
   import { lineRefs, moveNumberLabel, moveRef, moveWords, pushRef, TONE_ARROW, type MoveRef } from '../domain/moves'
   import { keyIdeaFor } from '../content/keyIdeas'
   import { getCompetency } from '../domain/competencies'
-  import type { Exercise, PersonalExercise, SessionRecord } from '../domain/types'
+  import type { Decision, Exercise, PersonalExercise, SessionRecord } from '../domain/types'
   import type { SessionSummary } from '../domain/summary'
   import { eloToSkill, ensureEngine } from '../engine/client'
   import { playMoveSound } from '../sound'
@@ -34,7 +36,10 @@
   let lastMove = $state<{ from: string; to: string } | null>(null)
   let choiceSelected = $state<number[]>([])
   let choiceRevealed = $state(false)
-  let itemStartedAt = $state(Date.now())
+  let decision = $state<Decision>({})
+  let accumulated = 0
+  let runningSince: number | null = null
+  let hidden = $state(document.hidden)
   let saving = $state(false)
   let opponentThinking = $state(false)
   let showExit = $state(false)
@@ -97,7 +102,14 @@
   const showNextGoal = $derived(!!summary?.nextGoalId && !summary.needsWork.some((n) => n.competencyId === summary!.nextGoalId))
   // With several concepts listed above, only retention news is new; with one, the list above is hidden.
   const shownImproved = $derived(summary ? (summary.worked.length > 1 ? summary.improved.filter((i) => i.reason === 'retention') : summary.improved) : [])
-  const missedIds = $derived(finishedRecord ? [...new Set(finishedRecord.attempts.filter((a) => a.outcome === 0).map((a) => a.exerciseId))] : [])
+  const missedIds = $derived.by(() => {
+    const pending = new Set<string>()
+    for (const a of finishedRecord?.attempts ?? []) {
+      if (a.outcome === 1) pending.delete(a.exerciseId)
+      else if (a.outcome === 0) pending.add(a.exerciseId)
+    }
+    return [...pending]
+  })
   $effect(() => {
     if (summary) document.title = t('session.finishTitle') + ' · ' + t('app.title')
   })
@@ -106,7 +118,26 @@
   const helpedTotal = $derived(Math.max(0, attemptTotal - cleanTotal - failedTotal))
   const personal = $derived(exercise ? personalContext(exercise) : null)
   const keyIdea = $derived(exercise ? keyIdeaFor(exercise) : null)
-  const showKeyIdea = $derived(!!keyIdea && (stage === 'solved' || solutionRevealed))
+  const guided = $derived(exercise?.themes.includes('firstCapture'))
+  const capture = $derived(guided || exercise?.themes.includes('captureTest'))
+  const capturePiece = $derived(guided && exercise ? new Chess(exercise.fen).get(exercise.solution[0]!.slice(0, 2) as Square)?.type : null)
+  const recovered = $derived.by(() => {
+    const missed = new Set<string>()
+    const solved = new Set<string>()
+    for (const a of finishedRecord?.attempts ?? []) {
+      if (a.decision?.missAt || a.outcome === 0) missed.add(a.exerciseId)
+      if (missed.has(a.exerciseId) && a.outcome > 0) solved.add(a.exerciseId)
+    }
+    return solved.size
+  })
+  const showKeyIdea = $derived(!capture && !!keyIdea && (stage === 'solved' || solutionRevealed))
+
+  const reminder = $derived.by(() => {
+    if (!exercise || planned?.retry || exercise.openingLine || exercise.kind === 'play' || capture || feedback || hintLevel || plyIndex || planned?.block === 'application' || planned?.block === 'retention') return ''
+    const recent = recentDecisions(app.learner, exercise.competencyId)
+    if (recent.repeated) return t('coach.tip.' + recent.repeated)
+    return recent.later >= 2 && exercise.solution.length > 1 ? t('coach.tip.later') : ''
+  })
 
   // ----- Moves mentioned in text: hovering or focusing one shows it on the board -----
   let hoverMove = $state<MoveRef | null>(null)
@@ -132,6 +163,8 @@
   const taskView = $derived.by((): { text: string; moves: MoveRef[] } => {
     const ex = exercise
     if (!ex) return { text: '', moves: [] }
+    if (personal && plyIndex > 0) return { text: t('session.do.continueLine'), moves: [] }
+    if (planned?.retry && personal) return { text: t('coach.recall'), moves: [] }
     if (personal?.playedUci) {
       const played = moveRef(ex.fen, personal.playedUci, 'mine')
       if (played) return { text: t('session.task.personal', { move: '{m0}' }), moves: [played] }
@@ -146,7 +179,7 @@
   // What happened in the learner's own game, with the moves as chips.
   const contextView = $derived.by((): { lines: string[]; moves: MoveRef[] } | null => {
     const ex = exercise
-    if (!ex || !personal) return null
+    if (!ex || !personal || planned?.retry || plyIndex > 0) return null
     const moves: MoveRef[] = []
     const severity = t('classArticle.' + personal.classification)
     const lines = [
@@ -154,6 +187,12 @@
         ? t('session.context.game', { opponent: personal.opponent, move: personal.moveNumber, severity })
         : t('session.context.gameNoName', { move: personal.moveNumber, severity })
     ]
+    const origin = (ex as PersonalExercise).origin
+    const error = app.learner.games.find((g) => g.id === origin.gameId)?.errors?.find((e) => e.ply === origin.ply)
+    const position = ex.fen.split(' ', 4).join(' ')
+    const occurrences = new Set(app.learner.personalExercises.filter((e) => e.fen.split(' ', 4).join(' ') === position).map((e) => e.origin.gameId))
+    if (occurrences.size > 1) lines.push(t('coach.repeatPosition', { n: occurrences.size }))
+    if (error?.timeSpentSec !== undefined) lines.push(t('match.time', { n: formatNumber(error.timeSpentSec, 1) }) + '.')
     if (personal.playedUci) {
       const consequence = describeConsequence(ex.fen, personal.playedUci, ex.themes, moves)
       if (consequence) lines.push(pick(consequence))
@@ -250,7 +289,9 @@
       const best = ex.solution[plyIndex] ? moveRef(currentFen, ex.solution[plyIndex]!, 'best') : null
       if (best) return { text: t('session.do.playSolution', { move: '{m0}' }), moves: [best] }
     }
-    if (attemptCount > 0) return plain(t('session.do.moveAgain'))
+    if (capture) return plain(attemptCount ? t('coach.retry') : guided ? pick(ex.hint) : t('coach.take'))
+    if (ex.openingLine && !planned?.retry && !app.learner.cards[ex.id] && !feedback) return plain(pick(ex.openingLine.goals[plyIndex / 2]))
+    if (feedback?.kind === 'incorrect') return plain(t('session.do.moveAgain'))
     if (plyIndex > 0) return plain(t('session.do.continueLine'))
     return plain(t('session.do.move'))
   })
@@ -268,9 +309,27 @@
     if (stage === 'solved' && nextBtn) nextBtn.focus({ preventScroll: !narrow() })
   })
 
+  function activeSeconds() {
+    const ms = accumulated + (runningSince === null ? 0 : performance.now() - runningSince)
+    return Math.round(ms / 100) / 10
+  }
+
+  function syncClock() {
+    const now = performance.now()
+    if (runningSince !== null) accumulated += now - runningSince
+    runningSince = hidden || showExit || saving || opponentThinking || playBusy || solutionRevealed || stage !== 'answering' ? null : now
+  }
+  $effect(syncClock)
+
+  function visibilityChanged() {
+    hidden = document.hidden
+    syncClock()
+    if (hidden && !saving && stage === 'answering' && active?.cursor === itemIndex) storeProgress()
+  }
+
   onMount(() => {
     clockTimer = setInterval(() => {
-      elapsedSec += 1
+      if (!hidden && !showExit) elapsedSec += 1
     }, 1000)
     const as = app.learner.activeSession
     if (!as) return
@@ -283,6 +342,7 @@
   })
 
   onDestroy(() => {
+    if (!saving && stage === 'answering' && active?.cursor === itemIndex && exercise) storeProgress()
     disposed = true
     if (clockTimer) clearInterval(clockTimer)
   })
@@ -308,7 +368,9 @@
     clearPreview()
     choiceSelected = []
     choiceRevealed = false
-    itemStartedAt = Date.now()
+    decision = {}
+    accumulated = 0
+    runningSince = hidden ? null : performance.now()
     saving = false
     opponentThinking = false
     playMoves = 0
@@ -317,7 +379,10 @@
     playEngineError = false
     if (ex.kind === 'choice' && ex.choice) hints = choiceHints(ex)
     else if (ex.kind === 'play') hints = [{ text: ex.explanation, moves: [] }]
-    else hints = buildHints(ex, ex.fen, ex.solution[0])
+    else {
+      hints = buildHints(ex, ex.fen, ex.solution[0])
+      if (ex.themes.includes('firstCapture')) hints.shift()
+    }
   }
 
   /** Hint for an answer option question: rules out one wrong option instead of giving the answer away. */
@@ -352,6 +417,18 @@
     // Restore unfinished progress so leaving and resuming cannot erase failures, hints or a revealed solution.
     const prog = as.itemProgress
     if (prog && prog.cursor === index && ex.kind !== 'play') {
+      decision = readDecision(prog.decision)
+      if (prog.activeSec && Number.isFinite(prog.activeSec) && prog.activeSec > 0) accumulated = prog.activeSec * 1000
+      const step = prog.plyIndex
+      if (step && step > 0 && step % 2 === 0 && ex.solution[step]) {
+        const prev = lineRefs(ex.fen, ex.solution, ex.side)[step - 1]
+        if (prev) {
+          plyIndex = step
+          currentFen = prev.fenAfter
+          lastMove = { from: prev.uci.slice(0, 2), to: prev.uci.slice(2, 4) }
+          hints = buildHints(ex, currentFen, ex.solution[step])
+        }
+      }
       attemptCount = prog.failures
       usedHint = prog.usedHint
       hintLevel = Math.min(prog.hintLevel, hints.length)
@@ -363,7 +440,7 @@
   }
 
   function storeProgress() {
-    saveItemProgress({ cursor: itemIndex, failures: attemptCount, usedHint, hintLevel, revealed: solutionRevealed })
+    saveItemProgress({ cursor: itemIndex, plyIndex, activeSec: activeSeconds(), decision: { ...decision }, failures: attemptCount, usedHint, hintLevel, revealed: solutionRevealed })
   }
 
   async function finishNow() {
@@ -380,11 +457,11 @@
     const ex = exercise
     if (!ex || saving) return
     saving = true
-    const timeSec = Math.max(1, Math.round((Date.now() - itemStartedAt) / 100) / 10)
+    const timeSec = Math.max(1, activeSeconds())
     try {
       // The cursor advances in the same persisted write as the attempt (no double counting on reload).
       // The summary is shown only after the learner has seen the feedback for the last item.
-      await recordExerciseAttempt(ex, outcome, usedHint, timeSec, Date.now(), itemIndex + 1)
+      await recordExerciseAttempt(ex, outcome, usedHint, timeSec, Date.now(), itemIndex + 1, decision.firstSec !== undefined ? { ...decision } : undefined)
     } catch (e) {
       console.error('Failed to record attempt', e)
     }
@@ -458,6 +535,10 @@
     clearPreview()
     const best = moveRef(currentFen, expected, 'best')
     arrows = [{ from: expected.slice(0, 2), to: expected.slice(2, 4), color: 'green' }]
+    if (best && ex.openingLine) {
+      feedback = { kind: 'solution', lines: [{ es: 'En esta variante se juega {m0}.', en: 'This line uses {m0}.' }, ex.openingLine.goals[plyIndex / 2]!], moves: [best], arrows }
+      return
+    }
     feedback = withExplanation('solution', best ? (ex.mode === 'strategy' ? { es: 'Una buena jugada es {m0}.', en: 'A good move is {m0}.' } : { es: 'La mejor jugada es {m0}.', en: 'The best move is {m0}.' }) : null, ex, best ? [best] : [], arrows)
   }
 
@@ -472,6 +553,7 @@
   function onBoardMove(uci: string) {
     const ex = exercise
     if (!ex || stage !== 'answering' || saving || opponentThinking) return
+    if (!solutionRevealed) decision.firstSec ??= activeSeconds()
     if (ex.kind === 'play') {
       void handlePlayMove(uci)
       return
@@ -507,13 +589,13 @@
       arrows = []
       playMoveSound(app.learner.settings.sound)
       feedback = withExplanation('correct', ref ? { es: 'Jaque mate con {m0}.', en: 'Checkmate with {m0}.' } : null, ex, ref ? [ref] : [], [])
-      void completeItem(attemptCount === 0 && !usedHint ? 1 : 0.5)
+      void completeItem(attemptCount === 0 && !decision.missAt && !usedHint ? 1 : 0.5)
       return
     }
     if (accepted.includes(uci)) {
       const applied = applyUci(currentFen, uci)
       if (!applied) return
-      const outcome = attemptCount === 0 && !usedHint ? 1 : 0.5
+      const outcome = attemptCount === 0 && !decision.missAt && !usedHint ? 1 : 0.5
       const isAlternative = plyIndex === 0 && uci !== expected && (ex.alternatives ?? []).includes(uci)
       const from = uci.slice(0, 2)
       const to = uci.slice(2, 4)
@@ -536,6 +618,7 @@
         void completeItem(outcome)
         return
       }
+      feedback = null
       // Opponent scripted reply.
       opponentThinking = true
       const reply = ex.solution[nextIdx]!
@@ -556,8 +639,10 @@
         // Hints follow the current move of the line.
         const nextExpected = ex.solution[plyIndex]
         if (nextExpected) {
+          if (decision.missAt) attemptCount = 0
           hints = buildHints(ex, currentFen, nextExpected)
           hintLevel = 0
+          storeProgress()
         }
         if (plyIndex >= ex.solution.length) {
           feedback = withExplanation('correct', { es: 'Has encontrado toda la línea.', en: 'You found the whole line.' }, ex)
@@ -567,6 +652,7 @@
       return
     }
 
+    decision.missAt ??= plyIndex / 2 + 1
     attemptCount += 1
     if (attemptCount >= 2) {
       revealByAttempts(ex, uci)
@@ -593,14 +679,16 @@
     const ex = exercise
     if (!ex || ex.kind !== 'choice' || !ex.choice || stage !== 'answering' || saving) return
     if (choiceSelected.length === 0) return
+    decision.firstSec ??= activeSeconds()
     const correct = [...ex.choice.correct].sort((a, b) => a - b).join(',')
     const chosen = [...choiceSelected].sort((a, b) => a - b).join(',')
     if (correct === chosen) {
       choiceRevealed = true
       feedback = withExplanation('correct', null, ex)
-      void completeItem(attemptCount === 0 && !usedHint ? 1 : 0.5)
+      void completeItem(attemptCount === 0 && !decision.missAt && !usedHint ? 1 : 0.5)
       return
     }
+    decision.missAt ??= 1
     attemptCount += 1
     const correctText = ex.choice.correct.map((i) => pick(ex.choice!.options[i])).join(' · ')
     if (attemptCount >= 2) {
@@ -608,12 +696,8 @@
       feedback = withExplanation('solution', { es: 'Respuesta correcta: ' + correctText + '.', en: 'Correct answer: ' + correctText + '.' }, ex)
       void completeItem(0)
     } else {
-      feedback = {
-        kind: 'incorrect',
-        lines: [],
-        moves: [],
-        arrows: []
-      }
+      feedback = { kind: 'incorrect', lines: choiceFeedback(ex, choiceSelected[0]!), moves: [], arrows: [] }
+      choiceSelected = []
       storeProgress()
     }
   }
@@ -777,6 +861,7 @@
 </script>
 
 <svelte:window onkeydown={onWindowKey} />
+<svelte:document onvisibilitychange={visibilityChanged} />
 
 {#if summary}
   <div class="page-head">
@@ -787,6 +872,10 @@
       <p class="finish-line">{tn('session.finishScoreLine', attemptTotal, { clean: cleanTotal, helped: helpedTotal, failed: failedTotal, attempts: attemptTotal, minutes: summary.durationMin })}</p>
     {:else}
       <p class="finish-line">{t('session.finishDuration', { minutes: summary.durationMin })}</p>
+    {/if}
+
+    {#if recovered}
+      <p>{t(recovered === 1 ? 'coach.recovered' : 'coach.recoveredMany', { n: recovered })}</p>
     {/if}
 
     <!-- With a single concept the opening sentence already gives the counts: no separate list. -->
@@ -883,7 +972,7 @@
       <span class="small subtle num" aria-label={t('session.elapsed')}>{clockText(elapsedSec)}</span>
     {/if}
   </div>
-  {#if currentSegment}
+  {#if currentSegment && !capture && (!exercise.openingLine || planned.retry)}
     <p class="block-line small">
       <strong>{t(currentSegment.titleKey)}</strong>
       {#if itemIndex === currentSegment.start}<span class="subtle">· {t(currentSegment.reasonKey)}</span>{/if}
@@ -891,13 +980,19 @@
   {/if}
 
   <h1 class="sr-only">{t('session.pageTitle')}</h1>
-  <div class="session-grid">
+  <div class={['session-grid', { compact: capture || exercise.openingLine }]}>
     <header class="task">
       <div class="task-meta">
-        {#if exercise.kind === 'move' || exercise.kind === 'play'}
-          <span class="turn"><img class="turn-king" src="/pieces/cburnett/{exercise.side}K.svg" alt="" aria-hidden="true" />{t('session.turn.' + exercise.side)}</span>
+        {#if capturePiece}
+          <span class="pair" aria-hidden="true">
+            <img src={pieceSrc('w', capturePiece)} alt="" />
+            <svg viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7" /></svg>
+            <img src={pieceSrc('b', 'p')} alt="" />
+          </span>
+        {:else if exercise.kind === 'move' || exercise.kind === 'play'}
+          <span class="turn"><img class="turn-king" src="/pieces/classic/{exercise.side}K.svg" alt="" aria-hidden="true" />{t('session.turn.' + exercise.side)}</span>
         {/if}
-        <span class="concept {domClass(comp.id)}"><span class="dom-dot" aria-hidden="true"></span>{pick(comp.title)}</span>
+        {#if !guided}<span class="concept {domClass(comp.id)}"><span class="dom-dot" aria-hidden="true"></span>{capture ? t('block.application') : pick(comp.title)}</span>{/if}
         {#if exercise.kind === 'move' && exercise.solution.length > 1}
           <span class="small subtle num">{t('session.lineStep', { n: plyIndex / 2 + 1, total: totalMovesFor(exercise) })}</span>
         {/if}
@@ -911,7 +1006,11 @@
       {#if itemIndex === 0 && taskView.moves.length + (contextView?.moves.length ?? 0) > 0 && !feedback}
         <p class="tiny subtle">{t('session.chipTip')}</p>
       {/if}
-      {#if planned.block === 'learn' && plyIndex === 0 && attemptCount === 0 && hintLevel === 0 && !feedback}
+      {#if exercise.openingLine && !planned.retry}
+        <p class="small subtle">{t('coach.repertoire')}</p>
+      {:else if reminder}
+        <p class="learn-intro">{reminder}</p>
+      {:else if !capture && planned.block === 'learn' && plyIndex === 0 && attemptCount === 0 && hintLevel === 0 && !feedback}
         <p class="learn-intro small">{pick(comp.description)}</p>
       {/if}
     </header>
@@ -982,8 +1081,11 @@
         <div class="feedback feedback-{feedback.kind}" role="status" aria-live="polite" bind:this={feedbackEl}>
           <div class="feedback-title">
             <FeedbackIcon kind={feedback.kind} />
-            {feedback.kind === 'correct' ? t('feedback.correct') : feedback.kind === 'solution' ? t('feedback.solution') : t('feedback.incorrect')}
+            {feedback.kind === 'incorrect' && exercise.openingLine ? t('coach.line') : feedback.kind === 'correct' ? t(decision.missAt ? 'coach.gotIt' : 'feedback.correct') : feedback.kind === 'solution' ? t('feedback.solution') : t('feedback.incorrect')}
           </div>
+          {#if capture && feedback.kind === 'correct' && !guided && !usedHint && !attemptCount && active?.attempts.at(-1)?.wasNew && stage === 'solved'}
+            <p class="fb-line">{t('coach.transfer')}</p>
+          {/if}
           {#each feedback.lines as line, i (i)}
             <p class="fb-line"><MoveText text={pick(line)} moves={feedback.moves} onPreview={previewMove} onPin={pinMove} pinned={pinnedMove} /></p>
           {/each}
@@ -991,6 +1093,19 @@
             <p class="remember"><span class="remember-label">{t('session.remember')}:</span> {pick(keyIdea)}</p>
           {/if}
         </div>
+      {/if}
+
+      {#if feedback?.kind === 'incorrect' && !solutionRevealed}
+        <details class="reflection small">
+          <summary>{t('coach.ask')}</summary>
+          <div class="row">
+            {#each REFLECTIONS as why}
+              <button type="button" class="chip" aria-pressed={decision.reflection === why}
+                onclick={() => { decision.reflection = decision.reflection === why ? undefined : why; storeProgress() }}>{t('coach.' + why)}</button>
+            {/each}
+          </div>
+          {#if decision.reflection}<p>{t('coach.tip.' + decision.reflection)}</p>{/if}
+        </details>
       {/if}
 
       {#if currentHint && stage === 'answering' && !solutionRevealed}
@@ -1027,7 +1142,7 @@
         <p class="small subtle" role="status">{t('session.closed')}</p>
       {/if}
 
-      {#if !(feedback && stage === 'solved')}
+      {#if !(feedback && stage === 'solved') && !(capture && currentHint && !solutionRevealed) && !(personal && plyIndex > 0 && !solutionRevealed && !feedback)}
         <p class="instruction"><MoveText text={instruction.text} moves={instruction.moves} onPreview={previewMove} onPin={pinMove} pinned={pinnedMove} /></p>
       {/if}
 
@@ -1139,8 +1254,37 @@
     grid-template-areas:
       'board task'
       'board panel';
-    column-gap: 28px;
+    column-gap: 36px;
     align-items: start;
+  }
+  .compact {
+    margin-top: 12px;
+  }
+  .pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pair img {
+    width: 40px;
+    height: 40px;
+    padding: 2px;
+    background: var(--board-light);
+    border-radius: var(--radius-sm);
+  }
+  .pair svg {
+    width: 22px;
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 2;
+  }
+  .reflection summary {
+    cursor: pointer;
+    color: var(--muted);
+    padding-block: 8px;
+  }
+  .reflection p {
+    margin-top: 8px;
   }
   .task {
     grid-area: task;
@@ -1148,6 +1292,10 @@
     flex-direction: column;
     gap: 10px;
     padding-bottom: 14px;
+  }
+  @media (min-width: 901px) {
+    .board-col :global(.board-wrap) { max-width: min(640px, max(390px, 100dvh - 214px)); }
+    .board-help { text-align: center; margin-top: 12px; }
   }
   .board-col {
     grid-area: board;

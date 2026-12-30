@@ -1,3 +1,4 @@
+import { OPENING_LINES } from './openings'
 import { es } from '../i18n/es'
 import { en } from '../i18n/en'
 import type { Exercise, LText, TrainingMode } from '../domain/types'
@@ -102,7 +103,50 @@ function strategy(
   }
 }
 
+/** Each pair has exactly one legal capture. The second board asks the learner to find the piece. */
+function captures(piece: string, rating: number, prompt: LText, rule: LText, guided: [string, string], test: [string, string]): Exercise[] {
+  return [guided, test].map(([board, move], i) => ({
+    id: 'capture-' + piece + '-' + i,
+    competencyId: 'rules.movement',
+    mode: 'rules',
+    kind: 'move',
+    fen: board + ' w - - 0 1',
+    side: 'w',
+    rating: rating + i * 100,
+    themes: [i ? 'captureTest' : 'firstCapture', piece],
+    prompt: i ? { es: '¿Qué pieza blanca puede capturar el peón negro?', en: 'Which white piece can take the black pawn?' } : prompt,
+    solution: [move],
+    hint: rule,
+    explanation: rule,
+    source: { name: 'authored', license: 'GPL-3.0-or-later' }
+  }))
+}
+
 export const RULES_EXERCISES: Exercise[] = [
+  ...captures('rook', 300,
+    { es: 'Toca la torre blanca y luego el peón negro.', en: 'Tap the white rook, then the black pawn.' },
+    { es: 'La torre va en línea recta, hacia arriba, abajo o a los lados.', en: 'The rook moves straight up, down or sideways.' },
+    ['7k/8/2p5/8/8/8/2R5/6K1', 'c2c6'], ['6k1/8/8/1R3p2/8/8/3B4/6K1', 'b5f5']),
+  ...captures('bishop', 310,
+    { es: 'Captura el peón negro con el alfil.', en: 'Take the black pawn with the bishop.' },
+    { es: 'El alfil va en diagonal. Siempre pisa casillas del mismo color.', en: 'The bishop moves diagonally. It stays on the same colour.' },
+    ['6k1/8/5p2/8/8/8/1B6/6K1', 'b2f6'], ['7k/8/2p5/8/8/5B2/1R6/6K1', 'f3c6']),
+  ...captures('queen', 320,
+    { es: 'Captura el peón negro con la dama.', en: 'Take the black pawn with the queen.' },
+    { es: 'La dama se mueve como la torre o el alfil. Puede ir recto o en diagonal.', en: 'The queen moves like a rook or bishop. It can go straight or diagonally.' },
+    ['7k/8/8/2p5/8/8/5Q2/6K1', 'f2c5'], ['7k/8/4p3/8/1N6/8/4Q3/6K1', 'e2e6']),
+  ...captures('knight', 330,
+    { es: 'Salta con el caballo y captura el peón negro.', en: 'Jump with the knight to take the black pawn.' },
+    { es: 'El caballo salta en L. Avanza dos casillas en una dirección y una hacia un lado.', en: 'The knight jumps in an L. Go two squares in one direction and one to the side.' },
+    ['7k/8/8/4p3/8/3N4/8/6K1', 'd3e5'], ['6k1/8/8/8/2p5/4N3/1R6/6K1', 'e3c4']),
+  ...captures('pawn', 340,
+    { es: 'Usa tu peón blanco para capturar el negro.', en: 'Use your white pawn to take the black pawn.' },
+    { es: 'El peón avanza recto, pero captura un paso en diagonal hacia delante.', en: 'A pawn moves straight ahead but takes one square diagonally forwards.' },
+    ['7k/8/8/3p4/4P3/8/8/6K1', 'e4d5'], ['6k1/8/5p2/4P3/8/2N5/8/6K1', 'e5f6']),
+  ...captures('king', 350,
+    { es: 'Captura el peón negro con el rey.', en: 'Take the black pawn with the king.' },
+    { es: 'El rey da un paso en cualquier dirección. Solo puede ir a una casilla segura.', en: 'The king takes one step in any direction. It must land on a safe square.' },
+    ['7k/8/8/8/8/3p4/3K4/8', 'd2d3'], ['7k/8/8/8/5pK1/8/1R6/8', 'g4f4']),
   choice(
     'rules-movement-1',
     'rules.movement',
@@ -566,7 +610,8 @@ export const AUTHORED_EXERCISES: Exercise[] = [
   ...VISION_EXERCISES,
   ...THREAT_EXERCISES,
   ...PLAY_EXERCISES,
-  ...STRATEGY_EXERCISES
+  ...STRATEGY_EXERCISES,
+  ...OPENING_LINES
 ]
 
 export function authoredText(key: string): LText {

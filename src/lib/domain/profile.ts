@@ -193,6 +193,8 @@ function learnerEval(g: GameRecord, ply: number): number | null {
 
 /** Builds the learner profile from imported games. Pure and deterministic. */
 export function buildProfile(games: GameRecord[]): PlayerProfile {
+  // Training games may end on demand. Keep them out of real-game outcomes and trends.
+  games = games.filter((g) => g.source !== 'assessment')
   const analyzed = games.filter((g) => g.analyzedAt && g.learnerSide)
   const results = { win: 0, draw: 0, loss: 0 }
   for (const g of games) if (g.learnerResult) results[g.learnerResult]++

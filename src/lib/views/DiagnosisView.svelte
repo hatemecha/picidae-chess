@@ -260,6 +260,7 @@
     </div>
     <div>
       <button class="btn btn-primary btn-lg" type="button" onclick={() => setView('train')}>{t('diagnosis.goTrain')}</button>
+      <button class="btn" onclick={() => setView('assessment')}>{t('match.title')}</button>
     </div>
   </div>
 {:else if !started}
@@ -272,6 +273,7 @@
     <p class="small subtle" style="margin-top: 10px;">{t('diagnosis.intro')}</p>
     <div class="row" style="margin-top: 18px;">
       <button class="btn btn-primary btn-lg" type="button" onclick={start}>{t('diagnosis.begin')}</button>
+      <button class="btn" onclick={() => setView('assessment')}>{t('match.title')}</button>
       <button class="btn btn-ghost" type="button" onclick={() => setView('train')}>{t('diagnosis.skip')}</button>
     </div>
   </div>

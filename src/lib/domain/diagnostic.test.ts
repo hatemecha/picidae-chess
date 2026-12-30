@@ -55,6 +55,7 @@ describe('adaptive diagnostic', () => {
     expect(state.skippedAreas.length).toBe(DIAGNOSTIC_AREAS.length - 1)
     const rec = buildDiagnosticRecord(state, 9999)
     expect(rec.ruleKnowledge).toBe('unknown')
+    expect(rec.missedIds).toEqual(asked)
     const fork = rec.estimates.find((e) => e.competencyId === 'tactics.fork')!
     expect(fork.ability).toBeLessThan(-0.5)
     expect(fork.evidenceCount).toBe(0)

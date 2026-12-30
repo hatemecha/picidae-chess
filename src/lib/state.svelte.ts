@@ -1,6 +1,7 @@
 import { BASE_EXERCISES, BASE_EXERCISE_BY_ID, loadContent } from './content'
 import { loadRawState, saveRawState, clearStoredState } from './db'
 import { createPersonalExercises, type AnalyzedGame } from './domain/analysis'
+import { adaptApplication, scheduleRetry } from './domain/coaching'
 import { expectedDurationSec, buildSessionPlan, flattenPlan } from './domain/planner'
 import {
   applyAttempt,
@@ -32,7 +33,7 @@ import type {
 } from './domain/types'
 import { setLang, t } from './i18n/index.svelte'
 
-export type View = 'train' | 'session' | 'diagnosis' | 'progress' | 'games' | 'settings'
+export type View = 'train' | 'session' | 'assessment' | 'diagnosis' | 'progress' | 'games' | 'settings'
 
 export const app = $state<{
   ready: boolean
@@ -268,16 +269,17 @@ export async function recordExerciseAttempt(
   usedHint: boolean,
   timeSec: number,
   at = Date.now(),
-  advanceTo?: number
+  advanceTo?: number,
+  decision?: AttemptRecord['decision']
 ): Promise<RecordAttemptResult> {
   const learner = app.learner
+  const retry = !!learner.activeSession && flattenPlan(learner.activeSession.plan)[learner.activeSession.cursor]?.retry
   const prevCard = learner.cards[ex.id]
   const wasNew = !prevCard && !learner.exerciseStats[ex.id]
-  const elapsedDays = prevCard ? elapsedDaysSince(prevCard, at) : undefined
+  const elapsedDays = prevCard && !retry ? elapsedDaysSince(prevCard, at) : undefined
   const expected = expectedDurationSec(ex)
-  const grade = gradeForAttempt(outcome, usedHint, timeSec, expected)
-  const newCard = await reviewStoredCard(prevCard, grade, at, ex.id)
-  learner.cards[ex.id] = newCard
+  const grade = gradeForAttempt(outcome, usedHint, timeSec, expected, learner.settings.noPressure)
+  if (!retry) learner.cards[ex.id] = await reviewStoredCard(prevCard, grade, at, ex.id)
   applyAttempt(learner, {
     exercise: ex,
     outcome,
@@ -288,6 +290,7 @@ export async function recordExerciseAttempt(
     ...(elapsedDays !== undefined ? { elapsedDays } : {})
   })
   const attempt: AttemptRecord = {
+    decision,
     exerciseId: ex.id,
     competencyId: ex.competencyId,
     mode: ex.mode,
@@ -303,6 +306,10 @@ export async function recordExerciseAttempt(
     as.attempts.push(attempt)
     if (advanceTo !== undefined) {
       as.cursor = advanceTo
+      if (outcome < 1 && !retry) {
+        adaptApplication(learner, ex, BASE_EXERCISES)
+        scheduleRetry(learner, ex)
+      }
       as.itemStartedAt = at
       as.itemProgress = undefined
     }
@@ -450,6 +457,9 @@ export function storeAnalyzedGame(analyzed: AnalyzedGame, learnerSide?: 'w' | 'b
     ...(side ? { learnerSide: side } : {})
   }
   delete game.precomputed
+  if (game.moveSeconds) {
+    for (const err of analyzed.errors) err.timeSpentSec = game.moveSeconds[err.moveNumber - 1]
+  }
   if (existing) {
     removePersonalFor(learner, existing.id)
     revertEvidence(learner, existing, at)
@@ -465,7 +475,7 @@ export function storeAnalyzedGame(analyzed: AnalyzedGame, learnerSide?: 'w' | 'b
   // Transfer evidence: one negative mark per learned/consolidated competency with errors, one
   // positive mark per learned/consolidated competency without errors in a game of ≥ 10 moves.
   const applied: { competencyId: string; positive: boolean }[] = []
-  if (side) {
+  if (side && game.source !== 'assessment') {
     const errorComps = new Set(relevant.map((e) => e.competenceId))
     const learnerMoves = Math.floor((analyzed.movesSan.length + (side === 'w' ? 1 : 0)) / 2)
     for (const comp of errorComps) {

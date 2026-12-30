@@ -8,6 +8,8 @@ import {
   isDefended,
   isLegalUci,
   legalMovesFrom,
+  legalMoves,
+  moveToUci,
   validateExercise
 } from './chessTools'
 
@@ -147,5 +149,25 @@ describe('authored text', () => {
         for (const lang of ['es', 'en'] as const) expect(t[lang], ex.id + ' ' + lang).not.toMatch(san)
       }
     }
+  })
+})
+
+describe('first captures', () => {
+  it('teaches all six pieces and tests each on a different board with just one legal capture', () => {
+    const guided = AUTHORED_EXERCISES.filter((e) => e.themes.includes('firstCapture'))
+    expect(guided).toHaveLength(6)
+    const pieces = new Set<string>()
+    for (const ex of guided) {
+      const test = AUTHORED_EXERCISES.find((e) => e.themes.includes('captureTest') && e.themes[1] === ex.themes[1])!
+      expect(test.fen).not.toBe(ex.fen)
+      const first = applyUci(ex.fen, ex.solution[0]!)!.move.piece
+      pieces.add(first)
+      for (const board of [ex, test]) {
+        const captures = legalMoves(board.fen).filter((m) => m.captured)
+        expect(captures.map(moveToUci), board.id).toEqual(board.solution)
+        expect(captures[0]).toMatchObject({ piece: first, captured: 'p' })
+      }
+    }
+    expect(pieces.size).toBe(6)
   })
 })

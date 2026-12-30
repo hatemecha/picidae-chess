@@ -548,6 +548,7 @@ export async function analyzePgn(pgn: string, opts: AnalyzePgnOptions): Promise<
     analysisDepth: opts.depth,
     analysisSource: pre ? (usedLocal ? 'hybrid' : 'lichess') : 'local',
     errors,
+    bestMoves: points.slice(0, -1).map((e) => e.bestMove),
     evalSeries: points.map((e) => Math.round(clamp(e.whiteCp, -2000, 2000)))
   }
   delete game.precomputed

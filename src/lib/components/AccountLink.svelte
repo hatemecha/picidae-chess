@@ -99,6 +99,16 @@
     flex: 1;
     min-width: 0;
   }
+  .prominent { gap: 12px; }
+  .prominent .segmented {
+    align-self: stretch;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .prominent .segmented button { flex: 1; border-radius: 5px; min-height: 38px; }
+  .prominent .segmented button.on { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px #0002; }
+  .prominent .account-row { flex-direction: column; gap: 12px; }
   .prominent .account-row .input {
     min-height: 48px;
     font-size: var(--text-body);
