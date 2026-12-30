@@ -2,7 +2,7 @@
   import { Chess, type Square } from 'chess.js'
   import { onMount, onDestroy } from 'svelte'
   import Board from '../components/Board.svelte'
-  import { app, reducedMotion, exerciseLastMove, finishActiveSession, getExercise, pauseSession, personalContext, recordExerciseAttempt, saveItemProgress, setActiveCursor, setView } from '../state.svelte'
+  import { app, beginReviewSession, reducedMotion, exerciseLastMove, finishActiveSession, getExercise, pauseSession, personalContext, recordExerciseAttempt, saveItemProgress, setActiveCursor, setView } from '../state.svelte'
   import { t, pick, tn } from '../i18n/index.svelte'
   import FeedbackIcon from '../components/FeedbackIcon.svelte'
   import { flattenPlan } from '../domain/planner'
@@ -97,6 +97,10 @@
   const showNextGoal = $derived(!!summary?.nextGoalId && !summary.needsWork.some((n) => n.competencyId === summary!.nextGoalId))
   // With several concepts listed above, only retention news is new; with one, the list above is hidden.
   const shownImproved = $derived(summary ? (summary.worked.length > 1 ? summary.improved.filter((i) => i.reason === 'retention') : summary.improved) : [])
+  const missedIds = $derived(finishedRecord ? [...new Set(finishedRecord.attempts.filter((a) => a.outcome === 0).map((a) => a.exerciseId))] : [])
+  $effect(() => {
+    if (summary) document.title = t('session.finishTitle') + ' · ' + t('app.title')
+  })
   const cleanTotal = $derived(summary ? summary.worked.reduce((n, r) => n + r.firstTryNoHelp, 0) : 0)
   const failedTotal = $derived(summary ? summary.worked.reduce((n, r) => n + r.failed, 0) : 0)
   const helpedTotal = $derived(Math.max(0, attemptTotal - cleanTotal - failedTotal))
@@ -397,6 +401,7 @@
       return
     }
     loadItemAt(as.cursor)
+    window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
   function skipUnavailable() {
@@ -422,7 +427,7 @@
       toggleChoice(digit - 1)
       return
     }
-    if (e.key === 'Enter' && exercise?.kind === 'choice' && choiceSelected.length > 0 && !(el && el.closest('button, a'))) {
+    if (e.key === 'Enter' && exercise?.kind === 'choice' && choiceSelected.length > 0 && !(el && el.closest('a, button:not(.choice)'))) {
       e.preventDefault()
       submitChoice()
       return
@@ -851,6 +856,9 @@
     <p class="tiny subtle summary-note">{t('session.finishNote')}</p>
     <div class="row">
       <button class="btn btn-primary btn-lg" type="button" onclick={() => { summary = null; setView('train') }}>{t('session.backToTrain')}</button>
+      {#if missedIds.length > 0}
+        <button class="btn btn-lg" type="button" onclick={() => { summary = null; beginReviewSession(missedIds) }}>{tn('session.reviewMissed', missedIds.length)}</button>
+      {/if}
     </div>
   </div>{:else if active && exercise && planned && comp && currentFen}
   <div class="session-head">
@@ -946,7 +954,7 @@
             <button
               type="button"
               class="choice {optionClass(i)}"
-              aria-label={pick(opt)}
+              aria-label={pick(opt) + (choiceRevealed ? (exercise.choice.correct.includes(i) ? ' · ' + t('choice.correctMark') : choiceSelected.includes(i) ? ' · ' + t('choice.wrongMark') : '') : '')}
               aria-pressed={choiceSelected.includes(i)}
               disabled={stage !== 'answering' || choiceRevealed || saving}
               onclick={() => toggleChoice(i)}
@@ -955,6 +963,8 @@
               <span>{pick(opt)}</span>
               {#if choiceRevealed && exercise.choice.correct.includes(i)}
                 <svg class="icon choice-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
+              {:else if choiceRevealed && choiceSelected.includes(i)}
+                <svg class="icon choice-mark wrong-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
               {/if}
             </button>
           {/each}

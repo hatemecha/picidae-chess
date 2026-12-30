@@ -1,6 +1,14 @@
 <script module lang="ts">
   // An assessment in progress survives leaving the screen (it is short, so it is kept in memory, not stored).
   let draft: Record<string, unknown> | null = null
+  /** Answers given in an assessment that was left unfinished, or 0. */
+  export function draftAnswers(): number {
+    const d = draft as { diag?: { answers: unknown[] } } | null
+    return d?.diag ? d.diag.answers.length : 0
+  }
+  export function discardDraft(): void {
+    draft = null
+  }
 </script>
 
 <script lang="ts">
@@ -52,6 +60,10 @@
   }
   onDestroy(() => {
     draft = started && diag && !record && diag.answers.length > 0 ? $state.snapshot({ diag, ex, fen, selectedOptions, answered, lastCorrect, selectedMove }) : null
+  })
+  // The screen that shows the result is a different page: say so in the tab title.
+  $effect(() => {
+    if (record) document.title = t('diagnosis.resultTitle') + ' · ' + t('app.title')
   })
   function beforeUnload(e: BeforeUnloadEvent) {
     if (started && diag && !record && diag.answers.length > 0) e.preventDefault()
@@ -128,7 +140,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey || answered || !ex?.choice) return
     const el = e.target as HTMLElement | null
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
-    if (e.key === 'Enter' && selectedOptions.length > 0 && !(el && el.closest('button, a'))) {
+    if (e.key === 'Enter' && selectedOptions.length > 0 && !(el && el.closest('a, button:not(.choice)'))) {
       e.preventDefault()
       submitChoice()
       return
@@ -170,6 +182,24 @@
     submitAnswer(acceptedFirstMoves(ex).includes(uci))
   }
 
+  const resultGroups = $derived(
+    DIAGNOSTIC_AREAS.map((a) => ({
+      id: a.id,
+      ev: areaEvidence(a.competencies[0]!),
+      rows: resultEstimates.filter((e) => a.competencies.includes(e.competencyId))
+    })).filter((g) => g.rows.length > 0)
+  )
+  // The areas where the lowest answered level is: a starting point, only from areas with enough answers.
+  const startAreas = $derived(
+    resultGroups
+      .filter((g) => g.ev && g.ev.asked >= 2)
+      .map((g) => ({ g, ability: Math.min(...g.rows.map((r) => r.ability)) }))
+      .filter((x) => x.ability < 0.25)
+      .sort((a, b) => a.ability - b.ability)
+      .slice(0, 2)
+      .map((x) => t('diagnosis.area.' + x.g.id).toLowerCase())
+  )
+
   function levelKey(ability: number): string {
     if (ability >= 1.1) return 'diagnosis.level.solid'
     if (ability >= 0.25) return 'diagnosis.level.intermediate'
@@ -205,21 +235,23 @@
       {#if resultEstimates.length === 0}
         <p class="small subtle">{t('diagnosis.noAnswers')}</p>
       {:else}
-        <ul class="estimate-list">
-          {#each resultEstimates as est (est.competencyId)}
-            <li>
-              <div class="row-between">
-                <span>{pick(getCompetency(est.competencyId).title)}</span>
-                <span class="small subtle">{t(levelKey(est.ability))}</span>
-              </div>
-              {#if areaEvidence(est.competencyId)}
-                <span class="tiny subtle">{t('diagnosis.evidenceCorrect', { correct: areaEvidence(est.competencyId)!.correct, n: areaEvidence(est.competencyId)!.asked })}</span>
-              {:else}
-                <span class="tiny subtle">{t('diagnosis.evidenceNone')}</span>
-              {/if}
-            </li>
-          {/each}
-        </ul>
+        {#if startAreas.length > 0}<p class="small" style="margin-top: 6px;"><strong>{t('diagnosis.startWith', { areas: startAreas.join(', ') })}</strong></p>{/if}
+        {#each resultGroups as g (g.id)}
+          <section class="area-group" aria-labelledby="area-{g.id}">
+            <div class="row-between">
+              <h3 id="area-{g.id}" class="area-title">{t('diagnosis.area.' + g.id)}</h3>
+              <span class="tiny subtle">{g.ev ? t('diagnosis.evidenceCorrect', { correct: g.ev.correct, n: g.ev.asked }) : t('diagnosis.evidenceNone')}</span>
+            </div>
+            <ul class="estimate-list">
+              {#each g.rows as est (est.competencyId)}
+                <li>
+                  <span>{pick(getCompetency(est.competencyId).title)}</span>
+                  <span class="small subtle level">{g.ev && g.ev.asked >= 2 ? t(levelKey(est.ability)) : t('diagnosis.level.unknown')}</span>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/each}
       {/if}
       {#if record.skipped.length > 0}
         <p class="tiny subtle" style="margin-top: 12px;">{t('diagnosis.skippedNote')}</p>
@@ -297,7 +329,7 @@
               <button
                 type="button"
                 class="choice {answered ? (ex.choice.correct.includes(i) ? 'correct' : selectedOptions.includes(i) ? 'wrong' : '') : selectedOptions.includes(i) ? 'selected' : ''}"
-                aria-label={pick(opt)}
+                aria-label={pick(opt) + (answered ? (ex.choice.correct.includes(i) ? ' · ' + t('choice.correctMark') : selectedOptions.includes(i) ? ' · ' + t('choice.wrongMark') : '') : '')}
                 aria-pressed={selectedOptions.includes(i)}
                 disabled={answered}
                 onclick={() => toggleOption(i)}
@@ -306,6 +338,8 @@
                 <span>{pick(opt)}</span>
                 {#if answered && ex.choice.correct.includes(i)}
                   <svg class="icon choice-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
+                {:else if answered && selectedOptions.includes(i)}
+                  <svg class="icon choice-mark wrong-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
                 {/if}
               </button>
             {/each}
@@ -323,7 +357,7 @@
           <div class="feedback {lastCorrect ? 'feedback-correct' : 'feedback-incorrect'}" role="status" aria-live="polite">
             <div class="feedback-title"><FeedbackIcon kind={lastCorrect ? 'correct' : 'incorrect'} />{lastCorrect ? t('feedback.correct') : t('feedback.incorrect')}</div>
             {#if !lastCorrect && bestRef}
-              <p class="fb-line"><MoveText text={t('diagnosis.bestWas', { move: '{m0}' })} moves={[bestRef]} /></p>
+              <p class="fb-line"><MoveText text={t(ex && acceptedFirstMoves(ex).length > 1 ? 'diagnosis.goodWas' : 'diagnosis.bestWas', { move: '{m0}' })} moves={[bestRef]} /></p>
             {/if}
             {#if explanationIsLesson(ex)}<p class="fb-line">{pick(ex.explanation)}</p>{/if}
           </div>
@@ -384,21 +418,29 @@
     gap: 8px;
     margin-top: 10px;
   }
+  .area-group {
+    margin-top: 18px;
+  }
+  .area-title {
+    font-size: var(--text-label);
+    font-weight: 640;
+    margin: 0;
+  }
   .estimate-list {
     list-style: none;
     padding: 0;
-    margin: 8px 0 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-    gap: 8px 18px;
+    margin: 6px 0 0;
   }
   .estimate-list li {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 8px 0;
+    display: grid;
+    grid-template-columns: 1fr 9em;
+    gap: 12px;
+    padding: 7px 0;
     border-bottom: 1px solid var(--border);
     font-size: var(--text-label);
+  }
+  .estimate-list .level {
+    text-align: right;
   }
   @media (max-width: 900px) {
     .session-grid {

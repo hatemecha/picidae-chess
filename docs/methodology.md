@@ -104,6 +104,8 @@ Reanalizar una partida no vuelve a aplicar evidencia (limitación conocida). Las
 - 7 áreas: rules, vision, tactics, calculation, defense, strategy, endgame. Cada una con 2 preguntas máximo (14 en total; menos si se agota el banco) y competencias asociadas.
 - El banco usa ejercicios choice/move del contenido semilla (nunca personales ni play). Se elige el ítem no usado con menor distancia |dificultad − θ_área|, con penalización de 0,35 por repetir competencia y preferencia leve por opción múltiple.
 - Actualización por respuesta: θ += 0.55 × (outcome − p) × 1.8, clamp ±3. Sin modelo de aciertos al azar: es una evaluación de colocación, no un examen psicométrico.
+- **Repasar lo fallado:** el resumen ofrece una sesión corta con exactamente las posiciones no resueltas (outcome 0).
+- **Resultado por áreas:** el nivel se muestra por competencia solo si el área tuvo al menos 2 respuestas; con menos se dice «Aún sin datos». Una evaluación a medias se conserva en memoria y se ofrece en Entrenar.
 - **Terminar antes:** con al menos una respuesta se pide confirmación; sin respuestas no se guarda nada y la invitación a la evaluación sigue en Entrenar. Desde Progreso se puede repetir.
 - **Parada temprana para principiantes:** si las dos preguntas de reglas se fallan, se detiene la evaluación y se estima el resto con θ = −1.2 y σ = 1.4 (reglas θ = −1.9), marcando el área como omitida. Evita frustración.
 - El usuario puede terminar antes en cualquier momento; las áreas no respondidas se estiman igual de conservadoramente.
@@ -183,7 +185,7 @@ Ejemplos (contenido actual, sesión de 15 min): un principiante sin datos recibe
 
 Al finalizar se construye un SessionRecord (inicio, fin, bloques, intentos) y un resumen determinista:
 
-- **Trabajado:** por competencia, intentos, resueltos (outcome > 0, es decir, también con pista o tras un fallo), sin resolver (outcome 0) y con pista. La frase de cierre separa tres grupos: sin ayuda (outcome 1 sin pista), con ayuda y sin resolver.
+- **Trabajado:** por competencia, intentos, resueltos (outcome > 0, es decir, también con pista o tras un fallo), sin resolver (outcome 0) y resueltos con pista (los que se resolvieron tras pedir ayuda; lo no resuelto se cuenta aparte). La frase de cierre separa tres grupos: sin ayuda (outcome 1 sin pista), con ayuda y sin resolver.
 - **Señales de mejora:** controles de retención superados (intervalo ≥ 7 días) o, si no, posiciones nuevas resueltas sin ayuda.
 - **Necesita refuerzo:** competencias con fallos o pistas.
 - **Próximo objetivo:** chooseFocus sobre el estado actualizado.

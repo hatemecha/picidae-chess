@@ -186,6 +186,28 @@ export function beginSession(minutes: number, now = Date.now()): SessionPlan | n
   return plan
 }
 
+/** A short session with exactly these exercises (the positions missed in the last session). */
+export function beginReviewSession(exerciseIds: string[], now = Date.now()): SessionPlan | null {
+  const items = exerciseIds
+    .map((id) => getExercise(id))
+    .filter((ex): ex is Exercise => !!ex)
+    .map((ex) => ({ exerciseId: ex.id, competencyId: ex.competencyId, mode: ex.mode, block: 'review' as const, estimatedSec: expectedDurationSec(ex) }))
+  if (items.length === 0) return null
+  const estimatedSec = items.reduce((n, i) => n + i.estimatedSec, 0)
+  const plan: SessionPlan = {
+    id: 'review-' + now,
+    createdAt: now,
+    minutes: Math.max(1, Math.round(estimatedSec / 60)),
+    blocks: [{ type: 'review', competencyId: 'mixed', titleKey: 'block.review', reasonKey: 'reason.reviewMissed', items, estimatedSec }],
+    estimatedSec,
+    rationale: []
+  }
+  app.learner.activeSession = { plan, startedAt: now, cursor: 0, attempts: [], itemStartedAt: now, completed: false }
+  setView('session')
+  persistSoon()
+  return plan
+}
+
 /** Discards the unfinished session and returns it, so the caller can offer to undo. */
 export function discardActiveSession(): LearnerState['activeSession'] {
   const previous = app.learner.activeSession ? $state.snapshot(app.learner.activeSession) : undefined

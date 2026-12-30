@@ -56,7 +56,7 @@ export function summarizeSession(
     // Solved with a hint or after a miss still counts as solved; only a revealed or missed item is unsolved.
     if (a.outcome > 0) row.solved++
     else row.failed++
-    if (a.usedHint) row.hinted++
+    if (a.usedHint && a.outcome > 0) row.hinted++
     if (a.outcome === 1 && !a.usedHint) row.firstTryNoHelp++
     if ((a.elapsedDays ?? 0) >= 7 && a.outcome >= 0.75) row.retentionPassed++
   }

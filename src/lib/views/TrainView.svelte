@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { draftAnswers, discardDraft } from './DiagnosisView.svelte'
   import { app, beginSession, discardActiveSession, plannedSession, restoreActiveSession, setView, updateSettings } from '../state.svelte'
   import { t, pick, formatNumber } from '../i18n/index.svelte'
   import { flattenPlan } from '../domain/planner'
@@ -29,6 +30,7 @@
   const showDiagnostic = $derived(
     !onboarding && !hasAccount && app.learner.games.length === 0 && !app.learner.diagnostic && app.learner.history.length === 0 && !dismissedDiagnostic
   )
+  let draftCount = $state(draftAnswers())
   const active = $derived(app.learner.activeSession)
   const activeDone = $derived(active ? active.cursor : 0)
   const activeTotal = $derived(active ? flattenPlan(active.plan).length : 0)
@@ -92,6 +94,17 @@
 <div class="train-grid">
   <section class="stack" aria-label={t('train.title')}>
     <SyncStatus />
+
+    {#if draftCount > 0}
+      <div class="card resume-card">
+        <div class="card-title">{t('train.draftTitle')}</div>
+        <p class="subtle small">{t('train.draftBody', { n: draftCount })}</p>
+        <div class="row" style="margin-top: 10px;">
+          <button class="btn btn-primary" type="button" onclick={startDiagnostic}>{t('train.draftContinue')}</button>
+          <button class="btn btn-ghost" type="button" onclick={() => { discardDraft(); draftCount = 0 }}>{t('train.draftDiscard')}</button>
+        </div>
+      </div>
+    {/if}
 
     {#if onboarding}
       <div class="card onboarding">

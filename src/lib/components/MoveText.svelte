@@ -86,6 +86,11 @@
   .move-chip.plain::after {
     content: none;
   }
+  @media (pointer: coarse) {
+    .move-chip::after {
+      inset: -10px 0;
+    }
+  }
   .move-chip:not(.plain):hover,
   .move-chip[aria-pressed='true'] {
     border-color: var(--chip-strong, var(--ink));

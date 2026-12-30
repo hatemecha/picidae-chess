@@ -130,6 +130,24 @@ test('welcome: the sample exercise can be played without an account', async ({ p
     await expect(page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true })).toBeVisible()
   })
 
+  test('diagnostic: leaving mid-way shows a resume card in Entrenar, and Enter checks after clicking an option', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true }).click()
+    await page.getByRole('button', { name: 'Empezar evaluación', exact: true }).click()
+    await expect(page.locator('.prompt')).toBeVisible()
+    const prompt = (await page.locator('.prompt').first().innerText()).trim()
+    const fen = (await page.locator('[data-fen]').first().getAttribute('data-fen')) ?? undefined
+    await page.getByRole('button', { name: expectedAnswer(prompt, fen), exact: true }).click()
+    // Enter on the option just clicked checks the answer.
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.feedback-correct')).toBeVisible()
+    await goNav(page, 'Progreso')
+    await goNav(page, 'Entrenar')
+    await expect(page.getByText('Tienes una evaluación a medias')).toBeVisible()
+    await page.getByRole('button', { name: 'Continuar evaluación', exact: true }).click()
+    await expect(page.locator('.feedback-correct')).toBeVisible()
+  })
+
   test('diagnostic: adaptive start, early finish, result view and training adjusted', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('button', { name: 'Evaluación rápida (5 min)', exact: true }).click()
@@ -409,10 +427,10 @@ test('welcome: the sample exercise can be played without an account', async ({ p
     expect(exported.state.activeSession).toBeTruthy()
 
     // Language switch updates navigation and labels immediately.
-    await page.locator('#lang-select').selectOption('en')
+    await page.getByRole('button', { name: 'English', exact: true }).click()
     await expect(page.getByRole('navigation').getByRole('button', { name: 'Train', exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
-    await page.locator('#lang-select').selectOption('es')
+    await page.getByRole('button', { name: 'Español', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Ajustes' })).toBeVisible()
 
     // Delete everything: confirmation then reset to a fresh training screen.

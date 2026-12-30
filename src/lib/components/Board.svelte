@@ -48,12 +48,8 @@
   $effect.pre(() => {
     const g = new Chess(fen)
     if (untrack(() => g.get(cursor as Square))) return
-    const last = untrack(() => lastMove?.to)
-    if (last && g.get(last as Square)) {
-      cursor = last
-      return
-    }
-    const own = g.board().flat().find((p) => p && p.color === g.turn())
+    const mine = untrack(() => orientation)
+    const own = g.board().flat().find((p) => p && p.color === mine && p.type !== 'p') ?? g.board().flat().find((p) => p && p.color === mine)
     if (own) cursor = own.square
   })
   let pendingPromo = $state<{ from: string; to: string; color: 'w' | 'b' } | null>(null)
@@ -501,6 +497,13 @@
   /* A thin dark edge inside the colour keeps the marks visible on dark squares. */
   .selected {
     box-shadow: inset 0 0 0 4px var(--arrow-green), inset 0 0 0 6px color-mix(in srgb, var(--board-dark-ink) 55%, transparent);
+  }
+  /* A marked or selected square keeps its colour while it has the keyboard focus. */
+  .selected:focus-visible {
+    box-shadow: inset 0 0 0 4px var(--arrow-green), inset 0 0 0 6px var(--board-dark-ink), inset 0 0 0 8px var(--board-light);
+  }
+  .marked:focus-visible {
+    box-shadow: inset 0 0 0 4px var(--arrow-amber), inset 0 0 0 6px var(--board-dark-ink), inset 0 0 0 8px var(--board-light);
   }
   .marked {
     box-shadow: inset 0 0 0 4px var(--arrow-amber), inset 0 0 0 6px color-mix(in srgb, var(--board-dark-ink) 55%, transparent);

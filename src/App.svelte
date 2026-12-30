@@ -54,7 +54,11 @@
   // the focus goes to the marked next step, or to the screen heading, never to the page body.
   $effect(() => {
     let before: Element | null = null
-    const remember = () => (before = document.activeElement)
+    // With a pointer the focus has not moved yet at pointerdown: remember the control that was pressed.
+    const remember = (e: Event) => {
+      const t = e.target instanceof Element ? e.target.closest('button, a, input, select, textarea, [tabindex]') : null
+      before = e.type === 'pointerdown' ? t : document.activeElement
+    }
     const settle = () => {
       const lost = before
       before = null

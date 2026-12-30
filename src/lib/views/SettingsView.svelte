@@ -1,16 +1,11 @@
 <script lang="ts">
   import { app, deleteAllData, exportDataJson, importDataJson, updateSettings } from '../state.svelte'
   import { t } from '../i18n/index.svelte'
-  import type { Lang } from '../domain/types'
 
   let notice = $state<{ kind: 'ok' | 'error'; text: string } | null>(null)
   let confirmDelete = $state(false)
   let fileInput = $state<HTMLInputElement | null>(null)
 
-  function setLangSetting(event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value as Lang
-    updateSettings({ lang: value })
-  }
   function setDefaultMinutes(event: Event) {
     const n = Number((event.currentTarget as HTMLInputElement).value)
     if (Number.isFinite(n)) updateSettings({ defaultMinutes: Math.min(120, Math.max(3, Math.round(n))) })
@@ -65,13 +60,14 @@
       <div class="banner {notice.kind === 'error' ? 'banner-danger' : 'banner-ok'} small" role="status">{notice.text}</div>
     {/if}
     <div class="card stack">
-      <label class="field" for="lang-select">
-        <span class="field-label">{t('settings.language')}</span>
-        <select id="lang-select" class="input" value={app.learner.settings.lang} onchange={setLangSetting}>
-          <option value="es">{t('settings.languageEs')}</option>
-          <option value="en">{t('settings.languageEn')}</option>
-        </select>
-      </label>
+      <div class="field" role="group" aria-labelledby="lang-label">
+        <span class="field-label" id="lang-label">{t('settings.language')}</span>
+        <div class="chips">
+          {#each ['es', 'en'] as const as l (l)}
+            <button type="button" class="chip" lang={l} aria-pressed={app.learner.settings.lang === l} onclick={() => updateSettings({ lang: l })}>{l === 'es' ? t('settings.languageEs') : t('settings.languageEn')}</button>
+          {/each}
+        </div>
+      </div>
 
       <div class="field" role="group" aria-labelledby="theme-label">
         <span class="field-label" id="theme-label">{t('settings.theme')}</span>
@@ -93,7 +89,7 @@
 
       <label class="field" for="minutes-setting">
         <span class="field-label">{t('settings.defaultMinutes')}</span>
-        <input id="minutes-setting" class="input short-input" type="number" min="3" max="120" value={app.learner.settings.defaultMinutes} onchange={setDefaultMinutes} />
+        <span class="row" style="gap: 8px; align-items: center;"><input id="minutes-setting" class="input short-input" type="number" min="3" max="120" value={app.learner.settings.defaultMinutes} onchange={setDefaultMinutes} /><span class="small subtle">{t('common.minUnit')}</span></span>
       </label>
 
       <div>
