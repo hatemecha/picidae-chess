@@ -16,7 +16,7 @@ Funcionalidades implementadas y cubiertas por tests:
 - **Entrenamiento diario** con selector de tiempo (5/15/30/60 y personalizado) y vista previa explicable de la sesión.
 - **Partida de evaluación** contra Stockfish con ambos colores, sin interrupciones (pausar y terminar antes son acciones discretas). Al terminar, en la misma pantalla: preguntas sobre tus jugadas clave («¿qué pasó?»), tiempo de cada jugada y observaciones de la partida, y práctica de los errores.
 - **Perfil de jugador**: las partidas recientes pesan más; detecta cambios de nivel y compara antes y ahora (ya corregido, persiste, nuevo). Tendencias de juego con evidencia (fallar al ir rápido, errores en cadena, jugar peor tras perder, no ver amenazas, capturas sin comprobar, relajarse ganando, abandonos prematuros, hábitos de apertura…) que reajustan el plan y añaden una rutina breve en la sesión.
-- **Informe escrito con IA (opcional, desactivado por defecto)**: copias instrucciones y datos a la IA que ya uses (por ejemplo OpenCode) y pegas la respuesta, o llamas directamente con tu propia clave de API (OpenCode Console a través del servidor local de Vite, Anthropic u otro proveedor compatible con OpenAI). Solo van estadísticas agregadas, nunca usuarios, rivales ni partidas.
+- **Entrenador con IA (opcional, desactivado por defecto)**: no repite tu perfil; configura el entrenamiento (prioridades, conceptos que ya dominas y dejan de ocupar tiempo, cuánto de cada sesión va a tus errores y a conceptos nuevos, rutina y siete pasos que se siguen en orden aunque no entrenes a diario). Se mantiene al día solo cuando hay datos nuevos (partida de evaluación, pasos terminados, partidas o sesiones nuevas), con una barra de progreso mientras escribe; se puede desactivar o quitar. el selector muestra los modelos de tu cuenta con su precio. Formas de conectarlo: copias instrucciones y datos a la IA que ya uses (por ejemplo OpenCode) y pegas la respuesta, o llamas directamente con tu propia clave de API (OpenCode Go con tu suscripción u OpenCode Console, a través del servidor local de Vite; Anthropic u otro proveedor compatible con OpenAI). Solo van estadísticas agregadas, nunca usuarios, rivales ni partidas.
 - **Repertorio y corrección** con nueve variantes breves seleccionadas según el color y las aperturas de tus partidas. Los errores propios, las preguntas falladas y las variantes que cuestan vuelven sin la ayuda inicial.
 - **Evaluación inicial adaptativa** opcional e interrumpible (reglas, visión, táctica, cálculo, defensa, estrategia, finales) que estima competencias y se actualiza con cada sesión.
 - **Grafo de 26 competencias** con prerrequisitos, centralidad e historial de etapas (sin empezar → en práctica → aprendida → consolidada).
@@ -31,7 +31,7 @@ Funcionalidades implementadas y cubiertas por tests:
 - **Sesión que se explica sola:** barra de progreso por bloques, con qué color juegas, última jugada del rival marcada, una instrucción siempre visible y feedback de una o dos frases con flechas (rojo: tu jugada; azul: respuesta del rival; verde: la mejor). Cada jugada mencionada es una ficha con el icono de la pieza: al pasar el ratón (o enfocarla) se ve en el tablero y se lee en palabras. Tras resolver, «La solución paso a paso» recorre la línea completa, y una regla breve «Para recordar» por concepto se repite cada vez que vuelve. La revisión de partidas usa las mismas fichas.
 - **Vistas** sobrias (Inicio, Sesión activa, Partida de evaluación, Perfil, Partidas y errores, Ajustes), con tablero propio accesible por teclado, arrastre y lector de pantalla (piezas SVG propias; caballos con forma de pájaro carpintero, opcionales en Ajustes), tema oscuro por defecto (claro o según el sistema), un color estable por familia de conceptos, i18n español/inglés y diseño responsive.
 - **Persistencia local** en IndexedDB con migraciones versionadas y validadas, exportación/importación JSON, borrado completo y PWA offline (service worker generado en build, con aviso de nueva versión).
-- **Calidad**: TypeScript estricto, 111 tests unitarios/integración con Vitest, 19 tests E2E con Playwright (incluidos vinculación de cuenta simulada, motor real en worker, teclado y móvil), validación de todos los ejercicios con chess.js y verificación con Stockfish nativo (1.574 de 1.577 posiciones de jugada; las 3 discrepantes se excluyen en el build).
+- **Calidad**: TypeScript estricto, 123 tests unitarios/integración con Vitest, 22 tests E2E con Playwright (incluidos vinculación de cuenta simulada, motor real en worker, teclado y móvil), validación de todos los ejercicios con chess.js y verificación con Stockfish nativo (1.574 de 1.577 posiciones de jugada; las 3 discrepantes se excluyen en el build).
 
 Limitaciones conocidas y decisiones honestas:
 
@@ -42,7 +42,7 @@ Limitaciones conocidas y decisiones honestas:
 - Las partidas sin análisis de Lichess se analizan en el dispositivo (profundidad 10 por defecto en segundo plano): 60 partidas pueden tardar bastante en un móvil.
 - Las APIs de Lichess y Chess.com pueden limitar peticiones o cambiar; PGN siempre funciona.
 - Ninguna herramienta puede garantizar que alguien llegue a jugar muy bien ni en cuánto tiempo. Picidae intenta que cada minuto se dedique a lo que tus partidas muestran que más te cuesta, y mide si esos errores bajan.
-- Las explicaciones, el diagnóstico y el plan son deterministas. El único uso de un LLM es el informe escrito opcional, que solo redacta datos ya calculados.
+- Las explicaciones, el diagnóstico y el plan son deterministas. El único uso de un LLM es el entrenador opcional, que elige entre opciones ya calculadas (qué priorizar, qué saltar, la mezcla y los pasos de la semana).
 - Las tendencias de juego son heurísticas con umbrales documentados (docs/methodology.md), no diagnósticos psicológicos.
 
 ## Inicio rápido
@@ -109,7 +109,7 @@ Toda decisión pedagógica está en código puro y documentada con sus constante
 ## Privacidad y datos
 
 - Todo se guarda en IndexedDB en tu navegador. No hay backend, analítica ni telemetría.
-- Si activas el informe escrito con IA, al pedirlo se envían a tu proveedor estadísticas agregadas del perfil (puedes ver el JSON exacto en Ajustes). La clave de API queda en el dispositivo y no se exporta.
+- Si activas el entrenador con IA, en cada plan (pedido a mano o automático) se envían a tu proveedor estadísticas agregadas del perfil (puedes ver el JSON exacto en Ajustes). La clave de API queda en el dispositivo y no se exporta.
 - Las APIs de Lichess/Chess.com solo se consultan si vinculas un usuario (y, con la sincronización automática activada, al abrir la app como mucho cada 3 horas). La petición sale de tu navegador y solo pide partidas públicas; puedes desvincular en cualquier momento.
 - Puedes **exportar** todo en JSON, **importarlo** en otro dispositivo y **borrarlo** por completo desde Ajustes.
 - El service worker cachea la aplicación para uso offline; el motor Stockfish y los ejercicios van incluidos en el build (sin CDNs).

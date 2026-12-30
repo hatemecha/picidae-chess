@@ -77,18 +77,23 @@ self.addEventListener('fetch', (event) => {
 
 // OpenCode Console does not accept calls from the browser (no CORS), so the optional written report
 // reaches it through the local server. Only the learner's own request passes; nothing else is proxied.
-const opencodeProxy = {
-  '/opencode-api/openai/v1/chat/completions': {
-    target: 'https://opencode.ai',
-    changeOrigin: true,
-    rewrite: (path: string) => path.replace(/^\/opencode-api/, '/inference'),
-    configure: (proxy: { on: (event: 'proxyReq', fn: (req: { setHeader(k: string, v: string): void; removeHeader(k: string): void }) => void) => void }) => {
-      proxy.on('proxyReq', (req) => {
-        req.setHeader('user-agent', 'picidae-chess/0.1')
-        for (const h of ['origin', 'referer', 'cookie']) req.removeHeader(h)
-      })
-    }
+type ProxyServer = { on: (event: 'proxyReq', fn: (req: { setHeader(k: string, v: string): void; removeHeader(k: string): void }) => void) => void }
+const toOpenCode = (prefix: string, target: string) => ({
+  target: 'https://opencode.ai',
+  changeOrigin: true,
+  rewrite: (path: string) => path.replace(prefix, target),
+  configure: (proxy: ProxyServer) => {
+    proxy.on('proxyReq', (req) => {
+      req.setHeader('user-agent', 'picidae-chess/0.1')
+      for (const h of ['origin', 'referer', 'cookie']) req.removeHeader(h)
+    })
   }
+})
+const opencodeProxy = {
+  // OpenCode Console (pay per use from the workspace balance).
+  '/opencode-api/openai/v1/chat/completions': toOpenCode('/opencode-api', '/inference'),
+  // OpenCode Go subscription.
+  '/opencode-go-api/openai/v1/chat/completions': toOpenCode('/opencode-go-api', '/inference/go')
 }
 
 export default defineConfig({

@@ -168,7 +168,42 @@ Por orden: terminar la sesión o la partida a medias; tras una derrota de hace <
 
 ### Informe escrito opcional (`src/lib/coachLlm.ts`)
 
-Desactivado por defecto. Un modelo de lenguaje redacta el perfil como un informe de entrenador, de dos formas: **copiar y pegar** (por defecto al activarlo; Picidae copia instrucciones y datos, el usuario los pega en la IA que ya use, por ejemplo OpenCode con una suscripción Go, y pega la respuesta; la app no se conecta a nada) o **llamada directa** con una clave de API propia: **OpenCode Console** (pago por consumo, `/inference/openai/v1/chat/completions`; como no acepta llamadas del navegador, va por un reenvío del servidor local de Vite en `/opencode-api`, que solo existe con `npm run dev` y `npm run preview`, y que quita origen, referer y cookies), Anthropic, o un proveedor compatible con OpenAI que acepte llamadas desde el navegador, como OpenRouter. La suscripción OpenCode Go está pensada para agentes de programación y su endpoint tampoco acepta el navegador; con Go, usar «copiar y pegar» en OpenCode. Solo se envían estadísticas agregadas: cifras, conceptos, tendencias, nombres de apertura y causas declaradas. Nunca usuarios, rivales, enlaces, identificadores ni PGN; Ajustes muestra el JSON exacto. La clave se guarda solo en el dispositivo y se excluye de la exportación. El informe no decide nada: el plan sigue saliendo de las reglas deterministas, y la interfaz avisa de que, si discrepan, mandan los datos.
+Desactivado por defecto. Un modelo de lenguaje redacta el perfil como un informe de entrenador, de dos formas: **copiar y pegar** (por defecto al activarlo; Picidae copia instrucciones y datos, el usuario los pega en la IA que ya use, por ejemplo OpenCode con una suscripción Go, y pega la respuesta; la app no se conecta a nada) o **llamada directa** con una clave de API propia: **OpenCode Console** (pago por consumo, `/inference/openai/v1/chat/completions`; como no acepta llamadas del navegador, va por un reenvío del servidor local de Vite en `/opencode-api`, que solo existe con `npm run dev` y `npm run preview`, y que quita origen, referer y cookies), Anthropic, o un proveedor compatible con OpenAI que acepte llamadas desde el navegador, como OpenRouter. **OpenCode Go** (suscripción; no gasta saldo de Console) va por otro reenvío, `/opencode-go-api` → `/inference/go/openai/v1/chat/completions`, con la cabecera `x-opencode-session` que Go pide (un id por informe) y el agente de usuario `picidae-chess/0.1`; su lista de modelos (`/inference/go/v1/models`) contiene solo los del plan. Go está pensado sobre todo para agentes de programación, y Ajustes lo dice. Si Console responde 402, el mensaje sugiere Go. Tras una partida de evaluación, el resumen ofrece pedir el plan en el momento. Solo se envían estadísticas agregadas: cifras, conceptos, tendencias, nombres de apertura y causas declaradas. Nunca usuarios, rivales, enlaces, identificadores ni PGN; Ajustes muestra el JSON exacto. La clave se guarda solo en el dispositivo y se excluye de la exportación. Ajustes lista los modelos de chat de la cuenta con su precio (OpenCode Console: `/inference/openai/v1/models`, que sí acepta el navegador; se omiten los gratuitos, restringidos a clientes de OpenCode).
+
+**Plan de la IA** (`src/lib/domain/coachPlan.ts`, `src/lib/coachRun.svelte.ts`). La IA no repite el perfil, que el jugador ya ve: configura el entrenamiento. La respuesta es un JSON con:
+- `why`: 2 o 3 frases sobre qué cambia respecto al plan en vigor y por qué;
+- 1 a 3 conceptos foco (solo ids de `availableConcepts`, cada uno con su motivo);
+- `skip`: hasta 8 conceptos que ya domina y dejan de ocupar tiempo;
+- `mix`: cuánto de cada sesión va a sus propios errores (`less`/`normal`/`more`) y a conceptos nuevos (`none`/`less`/`normal`/`more`);
+- una rutina para antes de cada jugada y otra para después de un error;
+- la duración de sesión (5, 15, 30 o 60);
+- 7 pasos con acciones de la app (entrenamiento, partida de evaluación, repasar partidas, descanso).
+
+Los datos que recibe incluyen, además del perfil, el estado de cada concepto entrenado (`conceptProgress`: etapa, intentos, precisión) y, si hay plan en vigor, `currentPlan`: foco, conceptos saltados, mezcla, pasos hechos y lo ocurrido desde que se aplicó (sesiones, partidas, cambios de etapa). Así cada plan parte del anterior. Todo se valida: conceptos o acciones desconocidas se descartan, un concepto no puede estar a la vez en foco y en `skip`, los textos se acotan y un plan sin foco o sin rutina se ignora. Respuestas del formato anterior (`{report, plan}`) se siguen leyendo.
+
+**Aplicación.** Con «Mantener el plan al día automáticamente» (activado por defecto al configurar un proveedor directo), un plan válido entra en vigor al llegar; si está desactivado, queda como propuesta con «Aplicar al entrenamiento». En vigor:
+- los conceptos foco toman peso 0,9 / 0,75 / 0,6 (el máximo con la necesidad calculada);
+- los saltados salen del foco, de la práctica intercalada, de los avances de conceptos nuevos y de los repasos vencidos (no de los controles de retención ni de los errores propios);
+- la mezcla multiplica los errores propios por sesión (×0,5 / ×1 / ×1,6; entre 1 y 9) y los conceptos nuevos (`none` impide introducir un concepto nuevo como foco salvo que no quede otra cosa, y quita los avances);
+- la rutina sustituye a la de las tendencias y la duración por defecto pasa a la del plan.
+
+«Quitar el plan de IA» restaura la duración anterior y desactiva las actualizaciones automáticas.
+
+**Capa determinista entre dos planes.** Sin llamar a la IA, el plan se mantiene al día:
+- un concepto foco ya consolidado o corregido en partidas (y sin necesidad ≥ 0,2) deja de pesar y se muestra como «ya superado»;
+- uno aprendido pesa la mitad;
+- un concepto saltado vuelve al entrenamiento si sus partidas muestran necesidad ≥ 0,2, y se marca como «vuelve».
+
+**Semana por pasos, no por calendario.** Los 7 pasos se recorren en orden cada vez que el jugador vuelve, entrene a diario o cuando pueda. Terminar una sesión completa el siguiente paso de entrenamiento, una partida de evaluación analizada el de evaluación, y abrir un error de una partida o una sesión de repaso el de repaso. La actividad completa el primer paso pendiente de ese tipo entre los dos siguientes, y los descansos anteriores a él cuentan como tomados. Un descanso también cuenta como tomado si pasa un día entero sin entrenar tras el último paso. El inicio recomienda el paso actual hasta que algo del plan se hace ese día. Si el paso es un entrenamiento con minutos, el inicio preselecciona esa duración.
+
+**Actualización automática** (`refreshReason`, decidida con datos locales al cambiar de pantalla, al guardar una partida o al terminar una sesión, nunca durante una sincronización):
+- primer plan, cuando ya hay partidas analizadas o 2 sesiones;
+- una partida de evaluación nueva, o todos los pasos hechos: en cuanto pasan 10 minutos desde el intento anterior;
+- un plan de más de 10 días, ≥ 5 partidas nuevas analizadas, ≥ 4 sesiones o ≥ 3 cambios de etapa: como mucho una vez cada 20 h.
+
+Tras un fallo (clave, saldo, red) espera 20 h; siempre se puede pedir a mano con «Actualizar ahora». La respuesta llega por *streaming* y la barra de progreso sigue los caracteres recibidos (unos 2.200 en una respuesta típica). OpenCode devuelve el coste en el último evento.
+
+El diagnóstico (necesidades, tendencias, etapas) sigue siendo determinista: la IA solo elige entre opciones ya calculadas.
 
 ## 7. Prioridad y elección de foco
 

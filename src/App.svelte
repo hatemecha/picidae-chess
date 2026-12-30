@@ -11,12 +11,25 @@
   import SyncStatus from './lib/components/SyncStatus.svelte'
   import { applyUpdate } from './lib/update'
   import { applyTheme } from './lib/theme'
+  import { untrack } from 'svelte'
+  import { sync } from './lib/sync.svelte'
+  import { maybeRefreshCoach } from './lib/coachRun.svelte'
 
   $effect(() => {
     applyTheme(app.learner.settings.theme)
   })
   $effect(() => {
     document.documentElement.dataset.reducedMotion = String(!!app.learner.settings.reducedMotion)
+  })
+
+  // The AI plan rewrites itself when there is new evidence: checked when the screen changes, after a
+  // game is stored or a session ends, and never in the middle of a sync.
+  $effect(() => {
+    if (!app.ready || sync.phase !== 'idle') return
+    void app.view
+    void app.gamesVersion
+    void app.learner.history.length
+    untrack(() => maybeRefreshCoach())
   })
 
   const tabs: { id: View; key: string }[] = [

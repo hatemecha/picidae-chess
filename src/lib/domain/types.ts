@@ -1,3 +1,4 @@
+import type { AppliedCoachPlan, CoachPlan } from './coachPlan'
 export type Lang = 'es' | 'en'
 
 export interface LText {
@@ -366,12 +367,14 @@ export interface Settings {
 
 export interface CoachSettings {
   /** 'manual': the learner copies the prompt into any assistant and pastes the answer back; nothing is sent. */
-  provider: 'manual' | 'opencode' | 'anthropic' | 'openai'
+  provider: 'manual' | 'opencodeGo' | 'opencode' | 'anthropic' | 'openai'
   /** Stored only on this device and never included in exports. */
   apiKey: string
   model: string
   /** OpenAI-compatible endpoint base (for example https://api.openai.com/v1). */
   baseUrl: string
+  /** Keep the plan current by itself when there is new evidence (on unless set to false). */
+  auto?: boolean
 }
 
 /** Placement derived from rated games (or the diagnostic): skips introductions the player does not need. */
@@ -410,7 +413,11 @@ export interface LearnerState {
   placement?: Placement
   sync: SyncState
   /** Last written report from the optional language model. */
-  coachReport?: { text: string; at: number; model: string; cost?: number }
+  coachReport?: { text: string; at: number; model: string; cost?: number; plan?: CoachPlan }
+  /** Training plan in force, applied automatically or by the learner. */
+  coachPlan?: AppliedCoachPlan
+  /** Last automatic plan update and whether it worked (throttles the next one). */
+  coachAuto?: { at: number; ok: boolean }
 }
 
 export interface ActiveSessionState {

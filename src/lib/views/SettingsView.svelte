@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, deleteAllData, exportDataJson, importDataJson, persistSoon, reportPayload, updateSettings } from '../state.svelte'
-  import { DEFAULT_MODELS, SUGGESTED_MODELS } from '../coachLlm'
+  import { untrack } from 'svelte'
+  import { CoachError, DEFAULT_MODELS, listModels, type ModelOption } from '../coachLlm'
   import type { CoachSettings } from '../domain/types'
   import { t } from '../i18n/index.svelte'
 
@@ -62,6 +63,58 @@
     updateSettings({ coach: next })
   }
   const field = (e: Event) => (e.currentTarget as HTMLInputElement).value.trim()
+
+  // Models available to the learner's account, loaded from the provider.
+  let models = $state<ModelOption[]>([])
+  let modelsState = $state<'idle' | 'loading' | 'error'>('idle')
+  let modelsError = $state('')
+  let otherModel = $state(false)
+  let modelsRequest: AbortController | null = null
+  async function loadModels() {
+    modelsRequest?.abort()
+    models = []
+    modelsError = ''
+    const c = app.learner.settings.coach
+    if (!c || c.provider === 'manual' || (c.provider !== 'opencode' && c.provider !== 'opencodeGo' && !c.apiKey)) {
+      modelsState = 'idle'
+      return
+    }
+    const request = new AbortController()
+    modelsRequest = request
+    modelsState = 'loading'
+    try {
+      models = await listModels($state.snapshot(c), request.signal)
+      modelsState = 'idle'
+      otherModel = !!c.model && models.length > 0 && !models.some((m) => m.id === c.model)
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return
+      modelsState = 'error'
+      modelsError = e instanceof CoachError ? t('coach.report.error.' + e.kind, { status: e.status ?? '' }) : t('coach.report.error.network')
+    }
+  }
+  // Reload when the feature is turned on, the provider changes or data is imported.
+  $effect(() => {
+    void app.learner.settings.coach?.provider
+    untrack(() => void loadModels())
+  })
+  const priceFmt = $derived(new Intl.NumberFormat(app.learner.settings.lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+  function modelLabel(m: ModelOption): string {
+    return m.input !== undefined && m.output !== undefined
+      ? t('settings.coachModelPrice', { name: m.name, input: priceFmt.format(m.input), output: priceFmt.format(m.output) })
+      : m.name
+  }
+  function chooseModel(e: Event) {
+    const v = (e.currentTarget as HTMLSelectElement).value
+    if (v === '__other') otherModel = true
+    else {
+      otherModel = false
+      setCoach({ model: v })
+    }
+  }
+  function chooseProvider(prov: CoachSettings['provider']) {
+    setCoach({ provider: prov })
+    otherModel = false
+  }
 
   async function removeAll() {
     await deleteAllData()
@@ -174,33 +227,57 @@
         <div class="field" role="group" aria-labelledby="coach-provider-label">
           <span class="field-label" id="coach-provider-label">{t('settings.coachProvider')}</span>
           <div class="chips">
-            {#each ['manual', 'opencode', 'anthropic', 'openai'] as const as prov (prov)}
-              <button type="button" class="chip" aria-pressed={coach.provider === prov} onclick={() => setCoach({ provider: prov })}>{t('settings.coachProvider.' + prov)}</button>
+            {#each ['manual', 'opencodeGo', 'opencode', 'anthropic', 'openai'] as const as prov (prov)}
+              <button type="button" class="chip" aria-pressed={coach.provider === prov} onclick={() => chooseProvider(prov)}>{t('settings.coachProvider.' + prov)}</button>
             {/each}
           </div>
         </div>
         {#if coach.provider === 'manual'}
           <p class="small">{t('settings.coachManualHint')}</p>
         {:else}
-          {#if coach.provider === 'opencode'}<p class="small">{t('settings.coachOpencodeHint')}</p>{/if}
+          {#if coach.provider === 'opencode'}<p class="small">{t('settings.coachOpencodeHint')}</p>{:else if coach.provider === 'opencodeGo'}<p class="small">{t('settings.coachOpencodeGoHint')}</p>{/if}
           <label class="field" for="coach-key">
             <span class="field-label">{t('settings.coachKey')}</span>
-            <input id="coach-key" class="input" type="password" autocomplete="off" spellcheck="false" value={coach.apiKey} onchange={(e) => setCoach({ apiKey: field(e) })} />
+            <input id="coach-key" class="input" type="password" autocomplete="off" spellcheck="false" value={coach.apiKey} oninput={(e) => setCoach({ apiKey: field(e) })} onchange={() => void loadModels()} />
             <span class="field-hint">{t('settings.coachKeyHint')}</span>
           </label>
-          <label class="field" for="coach-model">
-            <span class="field-label">{t('settings.coachModel')}</span>
-            <input id="coach-model" class="input" type="text" spellcheck="false" value={coach.model} placeholder={coach.provider === 'openai' ? 'gpt-…' : ''} list="coach-models" onchange={(e) => setCoach({ model: field(e) })} />
-            <datalist id="coach-models">{#each SUGGESTED_MODELS[coach.provider] as m (m)}<option value={m}></option>{/each}</datalist>
-            {#if SUGGESTED_MODELS[coach.provider].length}<span class="field-hint">{t('settings.coachModelHint', { models: SUGGESTED_MODELS[coach.provider].join(', ') })}</span>{/if}
-          </label>
+          <div class="field">
+            <div class="row-between">
+              <label class="field-label" for="coach-model">{t('settings.coachModel')}</label>
+              <button class="link-btn tiny" type="button" onclick={() => void loadModels()} disabled={modelsState === 'loading'}>{t('settings.coachModelsRefresh')}</button>
+            </div>
+            {#if models.length && !otherModel}
+              <select id="coach-model" class="input" value={coach.model} onchange={chooseModel}>
+                {#if !coach.model}<option value="" disabled>{t('settings.coachModelPick')}</option>{/if}
+                {#each models as m (m.id)}<option value={m.id}>{modelLabel(m)}</option>{/each}
+                <option value="__other">{t('settings.coachModelOther')}</option>
+              </select>
+            {:else}
+              <input id="coach-model" class="input" type="text" spellcheck="false" value={coach.model} placeholder={coach.provider === 'openai' ? 'gpt-…' : ''} onchange={(e) => setCoach({ model: field(e) })} />
+              {#if models.length}<button class="link-btn tiny" type="button" style="justify-self: start;" onclick={() => (otherModel = false)}>{t('settings.coachModelBack')}</button>{/if}
+            {/if}
+            {#if modelsState === 'loading'}
+              <span class="field-hint" role="status">{t('settings.coachModelLoading')}</span>
+            {:else if modelsState === 'error'}
+              <span class="field-hint" role="alert">{t('settings.coachModelsError', { reason: modelsError })}</span>
+            {:else if coach.provider !== 'opencode' && coach.provider !== 'opencodeGo' && !coach.apiKey}
+              <span class="field-hint">{t('settings.coachModelsNeedKey')}</span>
+            {/if}
+          </div>
           {#if coach.provider === 'openai'}
             <label class="field" for="coach-url">
               <span class="field-label">{t('settings.coachUrl')}</span>
-              <input id="coach-url" class="input" type="url" spellcheck="false" value={coach.baseUrl} onchange={(e) => setCoach({ baseUrl: field(e) })} />
+              <input id="coach-url" class="input" type="url" spellcheck="false" value={coach.baseUrl} onchange={(e) => { setCoach({ baseUrl: field(e) }); void loadModels() }} />
               <span class="field-hint">{t('settings.coachUrlHint')}</span>
             </label>
           {/if}
+        {/if}
+        {#if coach.provider !== 'manual'}
+          <label class="check-row" for="coach-auto">
+            <input id="coach-auto" type="checkbox" checked={coach.auto !== false} onchange={(e) => setCoach({ auto: (e.currentTarget as HTMLInputElement).checked })} />
+            <span class="field-label">{t('settings.coachAuto')}</span>
+          </label>
+          <p class="field-hint">{t('settings.coachAutoHint')}</p>
         {/if}
         <p class="small">{t(coach.provider === 'manual' ? 'settings.coachPrivacyManual' : 'settings.coachPrivacy')}</p>
         <details bind:open={showPayload}>

@@ -66,6 +66,7 @@
     animation: pulse 1.4s ease-in-out infinite;
   }
   .sync-card {
+    margin-bottom: 16px;
     display: flex;
     flex-direction: column;
     gap: 8px;

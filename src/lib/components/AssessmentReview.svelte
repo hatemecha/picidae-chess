@@ -2,7 +2,10 @@
   import { untrack } from 'svelte'
   import Board from './Board.svelte'
   import MoveText from './MoveText.svelte'
-  import { app, beginReviewSession, openGameError, saveReflection, setView } from '../state.svelte'
+  import { app, applyCoachPlan, beginReviewSession, openGameError, reducedMotion, saveReflection, setView } from '../state.svelte'
+  import { cancelCoachReport, coachCallable, coachRun, generateCoachReport } from '../coachRun.svelte'
+  import { compTitle } from '../profileText'
+  import CoachProgress from './CoachProgress.svelte'
   import { t, pick, formatNumber } from '../i18n/index.svelte'
   import { describeConsequence } from '../domain/feedback'
   import { moveRef, pushRef, TONE_ARROW, type ArrowColor, type MoveRef } from '../domain/moves'
@@ -14,6 +17,16 @@
     onNewGame: () => void
   }
   let { game, onNewGame }: Props = $props()
+
+  // Asking the optional AI coach for a new plan right after the game.
+  const openedAt = Date.now()
+  const coachSettings = $derived(app.learner.settings.coach)
+  const fresh = $derived(app.learner.coachReport && app.learner.coachReport.at >= openedAt ? app.learner.coachReport : undefined)
+  const freshApplied = $derived(!!fresh && app.learner.coachPlan?.sourceAt === fresh.at)
+  function toReport() {
+    setView('progress')
+    setTimeout(() => document.getElementById('coach-report')?.scrollIntoView({ block: 'start' }), 60)
+  }
 
   const lang = $derived(app.learner.settings.lang)
   const side = $derived(game.learnerSide ?? 'w')
@@ -104,7 +117,7 @@
       </div>
       <p class="tiny subtle legend">{t(revealed ? 'games.error.legend' : 'review.legendMine')}</p>
     </div>
-    <div class="stack side">
+    <div class="stack side step-in" {@attach (n: HTMLElement) => { void step; if (!reducedMotion()) n.animate?.([{ opacity: 0, transform: 'translateX(10px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' }) }}>
       <p class="small subtle num">{t('review.progress', { current: step + 1, total: key.length })}</p>
       <h2 id="interview-title" class="title">
         <MoveText text={t('review.question', { n: Math.floor(current.ply / 2) + 1, move: '{m0}' })} moves={[played]} plain />
@@ -150,7 +163,7 @@
         <figcaption class="small">{t('review.timesTitle')}</figcaption>
         <div class="bars" role="img" aria-label={t('review.timesLabel', { count: bars.length, errors: bars.filter((b) => b.serious).length })}>
           {#each bars as b (b.i)}
-            <span class={['bar', { serious: b.serious }]} style:height={b.h + '%'} title={t('match.move', { n: b.i + 1 }) + ' · ' + formatNumber(b.s, 1) + ' s'}></span>
+            <span class={['bar', { serious: b.serious }]} style:height={b.h + '%'} style:animation-delay={Math.min(b.i * 14, 600) + 'ms'} title={t('match.move', { n: b.i + 1 }) + ' · ' + formatNumber(b.s, 1) + ' s'}></span>
           {/each}
         </div>
         <p class="tiny subtle legend-row"><span class="swatch" aria-hidden="true"></span>{t('review.timesLegend')}</p>
@@ -171,6 +184,39 @@
       <button class={['btn', { 'btn-primary': !exerciseIds.length }]} type="button" onclick={onNewGame}>{t('review.again')}</button>
       <button class="btn btn-ghost" type="button" onclick={() => openGameError(game.id, key[0]?.ply ?? (side === 'b' ? 1 : 0))}>{t('review.full')}</button>
     </div>
+    <div class="coach-cta" aria-labelledby="coach-cta-title">
+      <div class="coach-cta-text">
+        <h3 id="coach-cta-title" class="small">{t('review.coachTitle')}</h3>
+        {#if fresh?.plan}
+          <p class="small" role="status">{t('review.coachReady', { concepts: fresh.plan.focus.map((f) => compTitle(f.id)).join(', ') })}{freshApplied ? ' ' + t('review.coachApplied') : ''}</p>
+        {:else if fresh}
+          <p class="small" role="status">{t('review.coachNoPlan')}</p>
+        {:else if coachRun.busy}
+          <CoachProgress compact />
+        {:else}
+          <p class="small subtle">{t('review.coachBody')} {!coachSettings ? t('review.coachOff') : coachSettings.provider === 'manual' ? t('review.coachManual') : coachSettings.auto === false ? t('review.coachAutoOff') : ''}</p>
+        {/if}
+        {#if coachRun.error && !coachRun.busy}<p class="small error-text" role="alert">{coachRun.error}</p>{/if}
+      </div>
+      <div class="row">
+        {#if fresh?.plan && !freshApplied}
+          <button class="btn btn-sm" type="button" onclick={() => fresh?.plan && applyCoachPlan(fresh.plan, fresh.at, fresh.model)}>{t('coach.plan.apply')}</button>
+        {/if}
+        {#if fresh}
+          <button class="btn btn-ghost btn-sm" type="button" onclick={toReport}>{t('review.coachSee')}</button>
+        {:else if coachRun.busy}
+          <button class="btn btn-ghost btn-sm" type="button" onclick={cancelCoachReport}>{t('common.cancel')}</button>
+        {:else if !coachSettings}
+          <button class="btn btn-sm" type="button" onclick={() => setView('settings')}>{t('review.coachSetup')}</button>
+        {:else if coachSettings.provider === 'manual'}
+          <button class="btn btn-sm" type="button" onclick={toReport}>{t('review.coachToProfile')}</button>
+        {:else if coachCallable()}
+          <button class="btn btn-sm" type="button" onclick={() => void generateCoachReport()}>{t('review.coachRun')}</button>
+        {:else}
+          <button class="btn btn-sm" type="button" onclick={() => setView('settings')}>{t('review.coachSetup')}</button>
+        {/if}
+      </div>
+    </div>
     <p class="small subtle">{t('review.profileNote')} <button class="link-btn" type="button" onclick={() => setView('progress')}>{t('review.profileLink')}</button></p>
   </section>
 {/if}
@@ -183,6 +229,9 @@
   .answer { justify-content: flex-start; text-align: left; width: 100%; }
   .answer[aria-pressed='true'] { border-color: var(--accent); }
   .summary { max-width: 760px; }
+  .coach-cta { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  .coach-cta-text { display: grid; gap: 4px; flex: 1 1 320px; }
+  .coach-cta .error-text { color: var(--danger); }
   .times { margin: 0; }
   .bars {
     display: flex;
@@ -195,6 +244,16 @@
   }
   .bar { flex: 1 1 0; min-width: 2px; max-width: 18px; background: var(--muted); opacity: .55; border-radius: var(--radius-xs) var(--radius-xs) 0 0; }
   .bar.serious { background: var(--danger); opacity: 1; }
+  @media (prefers-reduced-motion: no-preference) {
+    .bar { transform-origin: bottom; animation: grow 420ms cubic-bezier(.22,.65,.28,1) both; }
+    .summary > :global(*) { animation: rise 280ms ease-out both; }
+    .summary > :global(*:nth-child(2)) { animation-delay: 60ms; }
+    .summary > :global(*:nth-child(3)) { animation-delay: 120ms; }
+    .summary > :global(*:nth-child(4)) { animation-delay: 180ms; }
+    .summary > :global(*:nth-child(5)) { animation-delay: 240ms; }
+  }
+  @keyframes grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   .legend-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
   .swatch { width: 10px; height: 10px; background: var(--danger); border-radius: 2px; }
   .notes { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }

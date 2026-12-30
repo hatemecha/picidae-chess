@@ -82,6 +82,9 @@ describe('session planner', () => {
     const focus = chooseFocus(state, BASE_EXERCISES, NOW, () => false)
     expect(focus.competencyId).toBe('rules.check')
     expect(focus.reason).toBe('new')
+    // A coach plan can skip a concept or hold new ones back.
+    expect(chooseFocus(state, BASE_EXERCISES, NOW, () => false, undefined, { skip: new Set(['rules.check']) }).competencyId).not.toBe('rules.check')
+    expect(chooseFocus(state, BASE_EXERCISES, NOW, () => false, undefined, { allowNew: false }).competencyId).toBe('rules.movement')
     // vision.threats requires vision.squares, which is still unseen.
     state.competencies['vision.squares'] = createCompetencyState('vision.squares')
     expect(state.competencies['vision.squares']!.stage).toBe('unseen')
@@ -117,6 +120,10 @@ describe('session planner', () => {
     expect(ids).toContain(dueLichess.id)
     expect(plan.blocks.some((b) => b.type === 'personal')).toBe(true)
     expect(plan.blocks.some((b) => b.type === 'review' || b.type === 'retention')).toBe(true)
+    // Skipped by a coach plan: no review of that concept, but the learner's own mistakes stay.
+    const skipped = flattenPlan(buildSessionPlan(state, BASE_EXERCISES, 15, NOW, { skip: new Set(['tactics.fork']) })).map((i) => i.exerciseId)
+    expect(skipped).toContain(personal.id)
+    expect(skipped).not.toContain(dueLichess.id)
   })
 
   it('builds a Woodpecker cycle for pattern competencies after at least two seen positions', () => {

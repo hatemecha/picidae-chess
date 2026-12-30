@@ -1,5 +1,9 @@
 import { Chess } from 'chess.js'
 import { openingNameFromEcoUrl, parsePgnHeaders } from './games'
+import { normalizeCoachPlan } from './coachPlan'
+import { COMPETENCIES } from './competencies'
+
+const COMPETENCY_IDS: ReadonlySet<string> = new Set(COMPETENCIES.map((c) => c.id))
 import { STATE_VERSION, createCompetencyState, createEmptyState, defaultSettings } from './mastery'
 import type { ActiveSessionState, CompetencyState, ItemEvidence, LearnerState, Placement, Settings, SyncState } from './types'
 
@@ -48,14 +52,15 @@ function normalizeSettings(raw: unknown): Settings {
 }
 
 function normalizeCoach(raw: unknown): Settings['coach'] {
-  if (!isObject(raw) || !['manual', 'opencode', 'anthropic', 'openai'].includes(raw.provider as string)) return undefined
+  if (!isObject(raw) || !['manual', 'opencodeGo', 'opencode', 'anthropic', 'openai'].includes(raw.provider as string)) return undefined
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
   const baseUrl = str(raw.baseUrl, 300)
   return {
     provider: raw.provider as NonNullable<Settings['coach']>['provider'],
     apiKey: str(raw.apiKey, 500),
     model: str(raw.model, 120),
-    baseUrl: /^https:\/\//.test(baseUrl) ? baseUrl : ''
+    baseUrl: /^https:\/\//.test(baseUrl) ? baseUrl : '',
+    ...(raw.auto === false ? { auto: false } : {})
   }
 }
 
@@ -225,8 +230,35 @@ export function migrateLearnerState(raw: unknown, now: number): LearnerState {
   if (placement) state.placement = placement
   const report = data.coachReport
   if (isObject(report) && typeof report.text === 'string' && report.text && typeof report.at === 'number') {
-    state.coachReport = { text: report.text.slice(0, 20000), at: report.at, model: typeof report.model === 'string' ? report.model.slice(0, 120) : '', ...(typeof report.cost === 'number' && Number.isFinite(report.cost) ? { cost: report.cost } : {}) }
+    const plan = normalizeCoachPlan(report.plan, COMPETENCY_IDS)
+    state.coachReport = {
+      text: report.text.slice(0, 20000),
+      at: report.at,
+      model: typeof report.model === 'string' ? report.model.slice(0, 120) : '',
+      ...(typeof report.cost === 'number' && Number.isFinite(report.cost) ? { cost: report.cost } : {}),
+      ...(plan ? { plan } : {})
+    }
   }
+  const cp = data.coachPlan
+  const applied = isObject(cp) ? normalizeCoachPlan(cp, COMPETENCY_IDS) : undefined
+  if (isObject(cp) && applied && typeof cp.appliedAt === 'number' && Number.isFinite(cp.appliedAt)) {
+    state.coachPlan = {
+      ...applied,
+      appliedAt: cp.appliedAt,
+      sourceAt: num(cp.sourceAt, cp.appliedAt),
+      model: typeof cp.model === 'string' ? cp.model.slice(0, 120) : '',
+      prevMinutes: Math.round(num(cp.prevMinutes, state.settings.defaultMinutes, 1, 120)),
+      done: (Array.isArray(cp.done) ? cp.done : [])
+        .filter((d): d is { day: number; at: number } => isObject(d) && typeof d.day === 'number' && typeof d.at === 'number' && Number.isFinite(d.at))
+        .filter((d, i, all) => applied.week.some((w) => w.day === d.day) && all.findIndex((x) => x.day === d.day) === i)
+        .map((d) => ({ day: d.day, at: d.at })),
+      stages: isObject(cp.stages)
+        ? Object.fromEntries(Object.entries(cp.stages).filter((e): e is [string, string] => COMPETENCY_IDS.has(e[0]) && typeof e[1] === 'string'))
+        : {}
+    }
+  }
+  const auto = data.coachAuto
+  if (isObject(auto) && typeof auto.at === 'number' && Number.isFinite(auto.at)) state.coachAuto = { at: auto.at, ok: auto.ok === true }
   if (!state.settings) state.settings = empty.settings
   return state
 }

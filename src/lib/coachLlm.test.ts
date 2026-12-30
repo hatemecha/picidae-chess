@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildReportPayload, CoachError, manualPrompt, reportBlocks, requestReport } from './coachLlm'
+import { buildReportPayload, CoachError, listModels, manualPrompt, reportBlocks, requestReport } from './coachLlm'
 import { buildProfile } from './domain/profile'
 import { buildStyle } from './domain/style'
 import { createEmptyState } from './domain/mastery'
@@ -33,6 +33,9 @@ describe('optional written report', () => {
     for (const secret of ['MyUserName', 'RivalName', 'SECRETID', 'lichess.org', 'e2e4', '[White']) expect(json).not.toContain(secret)
     expect(payload.weakestConcepts[0]?.concept).toBe('T:tactics.fork')
     expect(payload.games.analysed).toBe(4)
+    // The model may only choose among real concepts.
+    expect(payload.availableConcepts.some((x) => x.id === 'tactics.fork')).toBe(true)
+    expect(payload.availableConcepts.some((x) => x.id.startsWith('rules.'))).toBe(false)
   })
 
   it('calls Anthropic from the browser with the learner key and reads the text', async () => {
@@ -60,7 +63,50 @@ describe('optional written report', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } })))
     await expect(requestReport(coach, payload)).rejects.toMatchObject({ kind: 'proxy' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 402, headers: { 'content-type': 'application/json' } })))
-    await expect(requestReport(coach, payload)).rejects.toMatchObject({ kind: 'balance' })
+    await expect(requestReport(coach, payload)).rejects.toMatchObject({ kind: 'balanceConsole' })
+  })
+
+  it('uses the OpenCode Go subscription through its own proxy with a session id, and lists only the plan models', async () => {
+    const payload = buildReportPayload(buildProfile([]), buildStyle([]), createEmptyState(NOW), { comp: (x) => x, trait: (t) => ({ title: t.id, evidence: '' }) })
+    const coach = { provider: 'opencodeGo' as const, apiKey: 'k', model: 'deepseek-v4.1-flash', baseUrl: '' }
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Hola' } }] }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    await requestReport(coach, payload)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/opencode-go-api/openai/v1/chat/completions')
+    expect((init.headers as Record<string, string>)['x-opencode-session']).toMatch(/^picidae-/)
+    const listMock = vi.fn(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }))
+    vi.stubGlobal('fetch', listMock)
+    await listModels(coach)
+    expect((listMock.mock.calls[0] as unknown as [string])[0]).toBe('https://opencode.ai/inference/go/v1/models')
+    // Console without balance points to the subscription.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 402, headers: { 'content-type': 'application/json' } })))
+    await expect(requestReport({ ...coach, provider: 'opencode' }, payload)).rejects.toMatchObject({ kind: 'balanceConsole' })
+  })
+
+  it('streams the answer, reporting progress and the cost from the last event', async () => {
+    const payload = buildReportPayload(buildProfile([]), buildStyle([]), createEmptyState(NOW), { comp: (x) => x, trait: (t) => ({ title: t.id, evidence: '' }) })
+    const events = ['{"why": "Pri', 'mero amenazas."}'].map((p) => 'data: ' + JSON.stringify({ choices: [{ delta: { content: p } }] }) + '\n\n')
+    events.push('data: ' + JSON.stringify({ choices: [], usage: { cost: 0.002 } }) + '\n\n', 'data: [DONE]\n\n')
+    const body = new ReadableStream({
+      start(c) {
+        const enc = new TextEncoder()
+        // Split across chunk boundaries on purpose.
+        const all = events.join('')
+        c.enqueue(enc.encode(all.slice(0, 30)))
+        c.enqueue(enc.encode(all.slice(30)))
+        c.close()
+      }
+    })
+    const fetchMock = vi.fn(async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const seen: number[] = []
+    const out = await requestReport({ provider: 'opencodeGo', apiKey: 'k', model: 'm', baseUrl: '' }, payload, undefined, (n) => seen.push(n))
+    expect(out).toEqual({ text: '{"why": "Primero amenazas."}', cost: 0.002 })
+    expect(seen).toEqual([12, 28])
+    const sent = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
+    expect(sent.stream).toBe(true)
+    expect(sent.stream_options).toEqual({ include_usage: true })
   })
 
   it('maps a rejected key and network failures to clear errors', async () => {
@@ -80,6 +126,27 @@ describe('optional written report', () => {
     expect(text).toContain(JSON.stringify(payload, null, 1))
     const raw = { ...state, settings: { ...state.settings, coach: { provider: 'manual', apiKey: '', model: '', baseUrl: '' } } }
     expect(migrateLearnerState(raw, NOW).settings.coach?.provider).toBe('manual')
+  })
+
+  it('lists chat models of the account with prices, suggested first and without free or non-chat models', async () => {
+    const data = [
+      { id: 'zeta-pro', name: 'Zeta Pro', type: 'chat', cost: { text: { input: { price: 1 }, output: { price: 4 } } } },
+      { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', type: 'chat', cost: { text: { input: { price: 0.15 }, output: { price: 0.6 } } } },
+      { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', type: 'chat', cost: { text: { input: { price: 0.1 }, output: { price: 0.5 } } } },
+      { id: 'big-free', name: 'Free', type: 'chat' },
+      { id: 'embed-1', name: 'Embed', type: 'embedding' }
+    ]
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const list = await listModels({ provider: 'opencode', apiKey: 'k', model: '', baseUrl: '' })
+    expect(list.map((m) => m.id)).toEqual(['claude-haiku-5-5', 'deepseek-v4.1-flash', 'zeta-pro'])
+    expect(list[0]).toEqual({ id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', input: 0.1, output: 0.5 })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://opencode.ai/inference/openai/v1/models')
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer k')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })))
+    await expect(listModels({ provider: 'anthropic', apiKey: 'bad', model: '', baseUrl: '' })).rejects.toMatchObject({ kind: 'auth' })
+    expect(await listModels({ provider: 'manual', apiKey: '', model: '', baseUrl: '' })).toEqual([])
   })
 
   it('renders paragraphs and dash lists as plain blocks', () => {

@@ -83,7 +83,8 @@ export function chooseFocus(
   baseExercises: Exercise[],
   now: number,
   cardDue: (id: string) => boolean,
-  gameNeeds?: ReadonlyMap<string, number>
+  gameNeeds?: ReadonlyMap<string, number>,
+  opts: { skip?: ReadonlySet<string>; allowNew?: boolean } = {}
 ): FocusDecision {
   const priorities = competencyPriorities(state, baseExercises, now, cardDue, gameNeeds)
   const pools = new Map<string, Exercise[]>()
@@ -93,7 +94,7 @@ export function chooseFocus(
     pools.set(ex.competencyId, arr)
   }
   const eligible = priorities.filter((p) => p.prerequisiteReady && p.hasPool &&
-    !(p.assumed && p.competencyId.startsWith('rules.')))
+    !(p.assumed && p.competencyId.startsWith('rules.')) && !opts.skip?.has(p.competencyId))
   const byScore = (a: PriorityBreakdown, b: PriorityBreakdown) => b.score - a.score || a.competencyId.localeCompare(b.competencyId)
 
   const needsWork = (p: PriorityBreakdown): boolean => {
@@ -126,14 +127,16 @@ export function chooseFocus(
   const unseen = eligible
     .filter((p) => p.stage === 'unseen' && !p.assumed)
     .sort((a, b) => (order.get(a.competencyId) ?? 999) - (order.get(b.competencyId) ?? 999))
-  if (unseen.length > 0) return { competencyId: unseen[0]!.competencyId, reason: 'new', priorities }
+  const allowNew = opts.allowNew !== false
+  if (unseen.length > 0 && allowNew) return { competencyId: unseen[0]!.competencyId, reason: 'new', priorities }
 
-  // 3. Maintenance on the highest score.
-  const rest = [...eligible].sort(byScore)
+  // 3. Maintenance on the highest score (or, when a plan holds new concepts back, on what has been seen).
+  const rest = [...eligible].filter((p) => allowNew || p.stage !== 'unseen' || p.assumed).sort(byScore)
   if (rest.length > 0) {
     const chosen = rest[0]!
     return { competencyId: chosen.competencyId, reason: chosen.stage === 'practicing' ? 'practicing' : 'maintenance', priorities }
   }
+  if (unseen.length > 0) return { competencyId: unseen[0]!.competencyId, reason: 'new', priorities }
   return { competencyId: null, reason: 'none', priorities }
 }
 
@@ -156,6 +159,10 @@ export interface PlanOptions {
   gameNeeds?: ReadonlyMap<string, number>
   /** Extra lines for «¿Por qué esta sesión?» (playing tendencies that shaped the weights). */
   notes?: SessionPlan['rationale']
+  /** Concepts the learner already handles (from a coach plan): not chosen as focus, mixed in or previewed. */
+  skip?: ReadonlySet<string>
+  /** Multipliers for the learner's own mistakes and for new concepts (1 = default; 0 = no new concepts). */
+  mix?: { personal: number; newConcepts: number }
 }
 
 export function buildSessionPlan(
@@ -191,7 +198,10 @@ export function buildSessionPlan(
     return true
   }
 
-  const focus = chooseFocus(state, baseExercises, now, cardDue, gameNeeds)
+  const skip = options.skip ?? new Set<string>()
+  const personalFactor = options.mix?.personal ?? 1
+  const newFactor = options.mix?.newConcepts ?? 1
+  const focus = chooseFocus(state, baseExercises, now, cardDue, gameNeeds, { skip, allowNew: newFactor > 0 })
   const focusComp = focus.competencyId ? getCompetency(focus.competencyId) : null
   const focusState = focus.competencyId ? state.competencies[focus.competencyId] : undefined
   rationale.push({
@@ -217,7 +227,7 @@ export function buildSessionPlan(
   }
   const repeated = (ex: Exercise) => repetitions.get(ex.fen.split(' ', 4).join(' '))?.size ?? 0
   const seenPositions = new Set<string>()
-  const personalMax = clamp(Math.floor(clampedMinutes / 6), 2, 6)
+  const personalMax = clamp(Math.round(clamp(Math.floor(clampedMinutes / 6), 2, 6) * personalFactor), 1, 9)
   const personal = state.personalExercises
     .filter((p) => {
       const card = state.cards[p.id]
@@ -282,7 +292,7 @@ export function buildSessionPlan(
     const st = state.competencies[x.ex.competencyId]
     return st && (st.stage === 'learned' || st.stage === 'consolidated')
   })
-  const dueReview = dueItems.filter((x) => !dueRetention.includes(x))
+  const dueReview = dueItems.filter((x) => !dueRetention.includes(x) && !skip.has(x.ex.competencyId))
   const dueScale = clamp(Math.floor(clampedMinutes / 10), 1, 4)
   const addDue = (list: typeof dueItems, block: 'review' | 'retention', max: number, baseWeight: number) => {
     const seenComps = new Map<string, number>()
@@ -385,7 +395,7 @@ export function buildSessionPlan(
   // 4. Interleaved practice on other priorities (fills the remaining time; spacing + interleaving).
   const focusId = focus.competencyId
   const perComp = focus.priorities
-    .filter((p) => p.competencyId !== focusId && p.hasPool && p.prerequisiteReady)
+    .filter((p) => p.competencyId !== focusId && p.hasPool && p.prerequisiteReady && !skip.has(p.competencyId))
     .filter((p) => p.stage !== 'unseen' || p.assumed || p.gameNeed > 0)
     .map((p) => {
       const st = state.competencies[p.competencyId]
@@ -412,7 +422,7 @@ export function buildSessionPlan(
   if (mixedCount > 0) rationale.push({ key: 'rationale.mixed', params: { count: secondary.length } })
 
   // 5. Next concept previews for learners still building the basics.
-  if (focusId && focus.reason === 'new' && !introduction) {
+  if (focusId && focus.reason === 'new' && !introduction && newFactor > 0) {
     const satisfied = (id: string) =>
       id === focusId || isAssumed(state, id) || (!!state.competencies[id] && state.competencies[id]!.stage !== 'unseen')
     const order = topoOrder()
@@ -422,10 +432,11 @@ export function buildSessionPlan(
           c.id !== focusId &&
           !c.gameEvidenceOnly &&
           !satisfied(c.id) &&
+          !skip.has(c.id) &&
           c.prerequisites.every(satisfied) &&
           baseExercises.some((e) => e.competencyId === c.id)
       )
-      .slice(0, clampedMinutes >= 10 ? 3 : 2)
+      .slice(0, Math.max(1, Math.round((clampedMinutes >= 10 ? 3 : 2) * Math.min(newFactor, 1.4))))
     const perConcept = knowsMoves ? 2 : clamp(Math.floor(clampedMinutes / 3), 3, 8)
     nextConcepts.forEach((next, ni) => {
       const target = targetRatingFor(state, next.id)

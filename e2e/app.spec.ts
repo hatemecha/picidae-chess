@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { answerChoiceCorrect, expectedAnswer, goNav, goTrain, importStateJson, stateWithActiveItem } from './helpers'
+import { answerChoiceCorrect, baseState, expectedAnswer, goNav, goTrain, importStateJson, stateWithActiveItem } from './helpers'
 
 test.describe('Picidae end-to-end', () => {
   test('beginner onboarding: a from-scratch session persists evidence across reload', async ({ page }) => {
@@ -523,6 +523,132 @@ test.describe('Picidae end-to-end', () => {
         })
     )
     expect(stored).toBe(9999)
+  })
+
+  const coachAnswer = {
+    why: 'Primero las amenazas del rival: te cuestan la mayoría de las partidas. Las horquillas ya no ocupan tiempo.',
+    focus: [{ concept: 'vision.threats', why: 'La mitad de tus errores serios ignoraron una amenaza.' }, { concept: 'invented.concept', why: 'x' }],
+    skip: [{ concept: 'tactics.fork', why: 'Las resuelves bien.' }],
+    mix: { personal: 'more', newConcepts: 'less' },
+    routine: 'Antes de mover: ¿qué amenaza el rival?',
+    afterMistake: 'Para y mira el tablero entero.',
+    sessionMinutes: 30,
+    week: [1, 2, 3, 4, 5, 6, 7].map((day) => ({ day, action: day === 3 ? 'assessment' : day === 7 ? 'rest' : 'train', ...(day === 3 || day === 7 ? {} : { minutes: 30 }), note: 'Día ' + day + ': amenazas' }))
+  }
+  /** The answer streamed in small pieces, as OpenCode sends it, with the cost in the last event. */
+  const streamed = (text: string) =>
+    (text.match(/[\s\S]{1,40}/g) ?? []).map((piece) => 'data: ' + JSON.stringify({ choices: [{ delta: { content: piece } }] }) + '\n\n').join('') +
+    'data: ' + JSON.stringify({ choices: [], usage: { cost: 0.004 } }) + '\n\ndata: [DONE]\n\n'
+
+  test('AI coach: lists the account models, puts the plan in force and the home screen follows it', async ({ page }) => {
+    const models = {
+      data: [
+        { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', type: 'chat', cost: { text: { input: { price: 0.15 }, output: { price: 0.6 } } } },
+        { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', type: 'chat', cost: { text: { input: { price: 0.1 }, output: { price: 0.5 } } } },
+        { id: 'big-pickle-free', name: 'Free model', type: 'chat' }
+      ]
+    }
+    await page.route('https://opencode.ai/inference/openai/v1/models', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(models) })
+    )
+    let sent: { model?: string; stream?: boolean; messages?: { content: string }[] } = {}
+    await page.route('**/opencode-api/openai/v1/chat/completions', (route) => {
+      sent = JSON.parse(route.request().postData() ?? '{}')
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: streamed(JSON.stringify(coachAnswer)) })
+    })
+    await page.goto('/')
+    const yesterday = Date.now() - 86_400_000
+    const base = baseState()
+    const state = {
+      ...base,
+      history: [{ id: 's1', startedAt: yesterday, endedAt: yesterday + 600_000, plannedMinutes: 10, blocks: [], attempts: [] }],
+      settings: { ...base.settings, coach: { provider: 'opencode', apiKey: 'test-key', model: 'claude-haiku-5-5', baseUrl: '' } }
+    }
+    await importStateJson(page, { app: 'picidae', exportedAt: new Date().toISOString(), state })
+
+    // The model list comes from the account: chat models with prices, free ones left out.
+    const select = page.locator('#coach-model')
+    await expect(select).toHaveValue('claude-haiku-5-5')
+    await expect(select.locator('option').first()).toHaveText('Claude Haiku 5.5 · US$ 0,10 / 0,50 por millón de tokens')
+    await expect(select.locator('option', { hasText: 'Free model' })).toHaveCount(0)
+    await select.selectOption('deepseek-v4.1-flash')
+
+    await goNav(page, 'Perfil')
+    await page.getByRole('button', { name: 'Preparar mi plan' }).click()
+    const report = page.locator('#coach-report')
+    // The plan is configuration, not a retelling of the profile, and goes into force by itself.
+    await expect(report.locator('.why')).toHaveText(coachAnswer.why)
+    expect(sent.model).toBe('deepseek-v4.1-flash')
+    expect(sent.stream).toBe(true)
+    expect(sent.messages?.[1]?.content).toContain('availableConcepts')
+    await expect(report.locator('.focus li')).toHaveCount(1)
+    await expect(report.locator('.skip')).toContainText('Ataque doble')
+    await expect(report).toContainText('Plan en vigor desde')
+    await expect(report).toContainText('Costó US$')
+    await expect(report.getByRole('button', { name: 'Aplicar al entrenamiento' })).toHaveCount(0)
+
+    // The home screen follows the steps and the planner explains the change.
+    await goTrain(page)
+    await expect(page.locator('.coach-week')).toContainText('0 de 6 pasos')
+    await expect(page.locator('[data-door="training"]')).toContainText('Tu plan, paso 1: Día 1: amenazas')
+    await expect(page.getByRole('button', { name: '30 min' })).toHaveAttribute('aria-pressed', 'true')
+    await page.getByText('¿Por qué esta sesión?').click()
+    await expect(page.locator('.rationale-list')).toContainText('Tu plan del entrenador (IA) prioriza: Piezas indefensas y amenazas.')
+
+    // Removing the AI plan restores the previous session length and stops automatic updates.
+    await goNav(page, 'Perfil')
+    await report.getByRole('button', { name: 'Quitar el plan de IA' }).click()
+    await expect(report.getByRole('button', { name: 'Aplicar al entrenamiento' })).toBeVisible()
+    await expect(report.getByLabel('Actualizar el plan solo cuando haya datos nuevos')).not.toBeChecked()
+    await goTrain(page)
+    await expect(page.locator('.coach-week')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '15 min' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('AI coach: prepares the first plan by itself once there is data, and does not ask again on reload', async ({ page }) => {
+    let calls = 0
+    await page.route('**/opencode-go-api/openai/v1/chat/completions', (route) => {
+      calls++
+      expect(route.request().headers()['x-opencode-session']).toMatch(/^picidae-/)
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: streamed(JSON.stringify(coachAnswer)) })
+    })
+    await page.goto('/')
+    const day = 86_400_000
+    const base = baseState()
+    const session = (n: number) => ({ id: 's' + n, startedAt: Date.now() - n * day, endedAt: Date.now() - n * day + 600_000, plannedMinutes: 15, blocks: [], attempts: [] })
+    const state = {
+      ...base,
+      history: [session(3), session(2)],
+      settings: { ...base.settings, coach: { provider: 'opencodeGo', apiKey: 'test-key', model: 'claude-haiku-5-5', baseUrl: '' } }
+    }
+    await importStateJson(page, { app: 'picidae', exportedAt: new Date().toISOString(), state })
+    await goTrain(page)
+    await expect(page.locator('.coach-week')).toContainText('0 de 6 pasos')
+    expect(calls).toBe(1)
+    await page.reload()
+    await expect(page.locator('.coach-week')).toContainText('0 de 6 pasos')
+    await page.waitForTimeout(500)
+    expect(calls).toBe(1)
+  })
+
+  test('AI coach: an applied plan shows its own routine before the first move of an exercise', async ({ page }) => {
+    await page.goto('/')
+    const data = stateWithActiveItem({ exerciseId: 'strategy-opening-1', mode: 'strategy', block: 'strategy', competencyId: 'opening.principles', estimatedSec: 80 })
+    const now = Date.now()
+    const coachPlan = {
+      focus: [{ id: 'opening.principles', why: 'Rey sin enrocar.' }],
+      routine: 'Antes de mover: ¿mi rey está seguro?',
+      minutes: 15,
+      week: [{ day: 1, action: 'train', minutes: 15, note: 'Apertura' }],
+      appliedAt: now,
+      sourceAt: now,
+      model: 'claude-haiku-5-5',
+      prevMinutes: 15
+    }
+    await importStateJson(page, { ...data, state: { ...data.state, coachPlan } })
+    await goTrain(page)
+    await page.getByRole('button', { name: 'Continuar sesión', exact: true }).click()
+    await expect(page.locator('.routine')).toHaveText('Antes de mover: ¿mi rey está seguro?')
   })
 
   test('settings: knights can be drawn as woodpeckers, classic by default', async ({ page }) => {

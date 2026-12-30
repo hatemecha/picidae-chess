@@ -1,9 +1,13 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { draftAnswers, discardDraft } from './DiagnosisView.svelte'
   import { app, beginSession, discardActiveSession, getProfile, getStyle, plannedSession, restoreActiveSession, setView, updateSettings } from '../state.svelte'
   import { t, tn } from '../i18n/index.svelte'
   import { flattenPlan } from '../domain/planner'
   import { recommendNext, type Door } from '../domain/home'
+  import { coachProgress } from '../domain/coachPlan'
+  import { coachRun } from '../coachRun.svelte'
+  import CoachProgress from '../components/CoachProgress.svelte'
   import PlanPreview from '../components/PlanPreview.svelte'
   import AccountLink from '../components/AccountLink.svelte'
   import SyncStatus from '../components/SyncStatus.svelte'
@@ -51,6 +55,18 @@
     [...app.learner.games].filter((g) => g.source !== 'assessment').sort((a, b) => (b.playedAt ?? b.importedAt) - (a.playedAt ?? a.importedAt))[0]
   )
 
+  const coachPlan = $derived(app.learner.coachPlan)
+  const coachStep = $derived(coachPlan ? coachProgress(coachPlan, now) : undefined)
+  const coachEntry = $derived(coachStep?.current)
+  const coachDone = $derived(!!coachStep?.doneToday)
+  const coachDoneDays = $derived(new Set(coachPlan?.done.map((d) => d.day) ?? []))
+  // Today's training step brings its own length; choosing another one is still possible.
+  const coachStepMinutes = $derived(!coachDone && coachEntry?.action === 'train' ? coachEntry.minutes : undefined)
+  $effect(() => {
+    const m = coachStepMinutes
+    if (m) untrack(() => chooseTime(m))
+  })
+
   const next = $derived(
     recommendNext({
       now,
@@ -62,7 +78,8 @@
       personalInPlan: planItems.filter((i) => app.learner.personalExercises.some((p) => p.id === i.exerciseId)).length,
       planItems: planItems.length,
       style,
-      ...(lastReal ? { lastGame: { at: lastReal.playedAt ?? lastReal.importedAt, ...(lastReal.learnerResult ? { result: lastReal.learnerResult } : {}) } } : {})
+      ...(lastReal ? { lastGame: { at: lastReal.playedAt ?? lastReal.importedAt, ...(lastReal.learnerResult ? { result: lastReal.learnerResult } : {}) } } : {}),
+      ...(coachEntry ? { coachToday: { day: coachEntry, done: coachDone } } : {})
     })
   )
 
@@ -82,7 +99,7 @@
       return
     }
     discarded = undefined
-    if (minutes !== app.learner.settings.defaultMinutes) updateSettings({ defaultMinutes: minutes })
+    if (minutes !== app.learner.settings.defaultMinutes && minutes !== coachStepMinutes) updateSettings({ defaultMinutes: minutes })
     const p = beginSession(minutes, Date.now())
     if (!p || p.blocks.length === 0) {
       minutes = 15
@@ -214,6 +231,33 @@
     {/each}
   </section>
 
+  {#if coachPlan || coachRun.busy}
+    <section class="coach-week" aria-labelledby="coach-week-title">
+      <div class="row-between">
+        <h2 id="coach-week-title" class="small">{coachStep ? t('home.coachWeek', { done: coachStep.done, total: coachStep.total }) : t('home.coachWeekTitle')}</h2>
+        <button class="link-btn small" type="button" onclick={() => setView('progress')}>{t('home.coachWeekSee')}</button>
+      </div>
+      <CoachProgress compact />
+      {#if coachPlan && coachStep}
+        {#if coachStep.over}
+          <p class="small subtle">{t('home.coachWeekDone')}</p>
+        {:else}
+          <ol class="week-strip">
+            {#each coachPlan.week as d (d.day)}
+              <li class={{ today: d.day === coachEntry?.day, past: coachDoneDays.has(d.day) }} aria-current={d.day === coachEntry?.day ? 'step' : undefined}>
+                <span class="tiny subtle">{coachDoneDays.has(d.day) ? '✓ ' : ''}{t('coach.plan.day', { n: d.day })}</span>
+                <span class="small">{t('coach.action.' + d.action)}{d.minutes ? ' · ' + d.minutes + ' ' + t('common.minutesShort') : ''}</span>
+              </li>
+            {/each}
+          </ol>
+          {#if coachEntry}
+            <p class="small">{coachDone ? t('home.coachNext', { action: t('coach.action.' + coachEntry.action) }) + ' ' : ''}{coachEntry.note}</p>
+          {/if}
+        {/if}
+      {/if}
+    </section>
+  {/if}
+
   <div class="train-grid below">
     <section class="stack">
       {#if active}
@@ -325,6 +369,28 @@
 {/snippet}
 
 <style>
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .door:hover { transform: translateY(-2px); box-shadow: 0 8px 22px -14px rgb(0 0 0 / 0.7); }
+    .door:hover .door-go { transform: translateX(3px); }
+  }
+  .door-go { transition: transform .18s ease; }
+  @media (prefers-reduced-motion: no-preference) {
+    .doors .door { animation: door-in 320ms ease-out both; }
+    .doors .door:nth-child(2) { animation-delay: 50ms; }
+    .doors .door:nth-child(3) { animation-delay: 100ms; }
+  }
+  @keyframes door-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .coach-week { margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); display: grid; gap: 10px; }
+  .coach-week h2 { font-size: var(--text-small, 0.875rem); font-weight: 600; }
+  .week-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .week-strip li { display: grid; gap: 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); min-width: 0; }
+  .week-strip li.past { opacity: 0.55; }
+  .week-strip li.today { border-color: var(--accent); background: var(--accent-soft); }
+  .week-strip li { transition: background-color 200ms ease, border-color 200ms ease, opacity 200ms ease; }
+  @media (max-width: 640px) {
+    .week-strip { grid-template-columns: 1fr; gap: 4px; }
+    .week-strip li { grid-template-columns: 4.5em 1fr; align-items: baseline; padding: 5px 10px; }
+  }
   .doors {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -345,7 +411,7 @@
     border-radius: var(--radius);
     color: var(--ink);
     cursor: pointer;
-    transition: border-color .15s ease, background-color .15s ease;
+    transition: border-color .15s ease, background-color .15s ease, transform .18s ease, box-shadow .18s ease;
   }
   .door:hover { border-color: var(--border-strong, var(--muted)); background: var(--surface-2); }
   .door.recommended { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

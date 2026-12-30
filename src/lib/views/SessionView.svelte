@@ -2,6 +2,7 @@
   import { Chess, type Square } from 'chess.js'
   import { onMount, onDestroy } from 'svelte'
   import Board from '../components/Board.svelte'
+  import FullscreenToggle from '../components/FullscreenToggle.svelte'
   import { app, beginReviewSession, reducedMotion, exerciseLastMove, finishActiveSession, getExercise, getStyle, pauseSession, personalContext, recordExerciseAttempt, saveItemProgress, setActiveCursor, setView } from '../state.svelte'
   import { t, pick, tn, formatNumber } from '../i18n/index.svelte'
   import FeedbackIcon from '../components/FeedbackIcon.svelte'
@@ -36,6 +37,9 @@
   const style = getStyle()
   const routine = style.traits.find((tr) => tr.id === 'impulsive' || tr.id === 'threatBlind' || tr.id === 'greedy')?.id ?? null
   const tilted = style.traits.some((tr) => tr.id === 'tilt')
+  // An applied coach plan brings its own routine and after-mistake line.
+  const coachRoutine = app.learner.coachPlan?.routine
+  const coachAfter = app.learner.coachPlan?.afterMistake
   let arrows = $state<Arrow[]>([])
   let lastMove = $state<{ from: string; to: string } | null>(null)
   let choiceSelected = $state<number[]>([])
@@ -975,6 +979,7 @@
     {#if !app.learner.settings.noPressure}
       <span class="small subtle num" aria-label={t('session.elapsed')}>{clockText(elapsedSec)}</span>
     {/if}
+    <FullscreenToggle />
   </div>
   {#if currentSegment && !capture && (!exercise.openingLine || planned.retry)}
     <p class="block-line small">
@@ -1018,10 +1023,10 @@
         <p class="learn-intro small">{pick(comp.description)}</p>
       {/if}
       {#if (exercise.kind === 'move' || exercise.kind === 'play') && !guided && !feedback}
-        {#if tilted && attemptCount > 0}
-          <p class="routine tiny">{t('routine.tilt')}</p>
-        {:else if routine && plyIndex === 0}
-          <p class="routine tiny">{t('routine.' + routine)}</p>
+        {#if attemptCount > 0 && (coachAfter || tilted)}
+          <p class="routine tiny">{coachAfter ?? t('routine.tilt')}</p>
+        {:else if plyIndex === 0 && (coachRoutine || routine)}
+          <p class="routine tiny">{coachRoutine ?? t('routine.' + routine)}</p>
         {/if}
       {/if}
     </header>
@@ -1308,7 +1313,13 @@
   @media (min-width: 901px) {
     .board-col :global(.board-wrap) { max-width: min(640px, max(390px, 100dvh - 214px)); }
     .board-help { text-align: center; margin-top: 12px; }
+    /* Full screen: the board takes the height, the panel sits right next to it, and the head spans both. */
+    :global(:root:fullscreen) .session-grid { grid-template-columns: var(--fs-board) 380px; justify-content: center; column-gap: 40px; }
+    :global(:root:fullscreen) .board-col :global(.board-wrap) { max-width: none; width: var(--fs-board); }
+    :global(:root:fullscreen) .session-head { width: calc(var(--fs-board) + 420px); max-width: 100%; margin-inline: auto; }
+    :global(:root:fullscreen) .board-help { margin-top: 8px; }
   }
+  :global(:root:fullscreen) .board-col :global(.board-wrap) { max-width: none; width: var(--fs-board); }
   .board-col {
     grid-area: board;
     min-width: 0;

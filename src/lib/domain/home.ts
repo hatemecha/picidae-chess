@@ -1,4 +1,5 @@
 import type { StyleProfile } from './style'
+import type { CoachDay } from './coachPlan'
 
 export type Door = 'assessment' | 'training' | 'profile'
 
@@ -16,6 +17,8 @@ export interface NextStepInput {
   style: StyleProfile
   /** Newest real game, to notice a fresh loss. */
   lastGame?: { at: number; result?: 'win' | 'draw' | 'loss' }
+  /** Today's entry of an applied coach plan, and whether it is already done. */
+  coachToday?: { day: CoachDay; done: boolean }
 }
 
 export interface NextStep {
@@ -34,6 +37,14 @@ export function recommendNext(i: NextStepInput): NextStep {
   const tilt = i.style.traits.some((t) => t.id === 'tiltAfterLoss' || t.id === 'tilt')
   if (tilt && i.lastGame?.result === 'loss' && i.now - i.lastGame.at <= 2 * 3_600_000) {
     return { door: 'training', key: 'next.afterLoss', params: {} }
+  }
+  const c = i.coachToday
+  if (c && !c.done) {
+    const params = { day: c.day.day, note: c.day.note }
+    if (c.day.action === 'assessment') return { door: 'assessment', key: 'next.coach', params }
+    if (c.day.action === 'train') return { door: 'training', key: 'next.coach', params }
+    if (c.day.action === 'review') return { door: 'profile', key: 'next.coach', params }
+    return { door: 'training', key: 'next.coachRest', params }
   }
   if (i.assessmentsPlayed === 0) return { door: 'assessment', key: i.gamesAnalyzed > 0 ? 'next.firstGameWithGames' : 'next.firstGame', params: {} }
   if (i.personalInPlan > 0) return { door: 'training', key: 'next.personal', params: { count: i.personalInPlan } }

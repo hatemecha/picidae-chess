@@ -14,6 +14,8 @@ import { migrateLearnerState, CURRENT_VERSION } from './domain/migrations'
 import { buildProfile, needWeights, placementFromGames, type PlayerProfile } from './domain/profile'
 import { buildStyle, traitNeeds, type StyleProfile } from './domain/style'
 import { buildReportPayload, type ReportPayload } from './coachLlm'
+import { coachProgress, effectiveFocus, effectiveSkip, markCoachDone, MIX_FACTOR, refreshReason, type CoachActivity, type CoachPlan, type ConceptNow, type RefreshReason } from './domain/coachPlan'
+import type { PlanOptions } from './domain/planner'
 import { compTitle, traitText } from './profileText'
 import { elapsedDaysSince, gradeForAttempt, reviewStoredCard } from './domain/spaced'
 import { summarizeSession, type SessionSummary } from './domain/summary'
@@ -129,6 +131,7 @@ export async function persistNow(): Promise<void> {
 
 /** Opens Partidas with one game expanded at one of its errors. */
 export function openGameError(gameId: string, ply: number): void {
+  markCoachActivity('review')
   app.gameFocus = { gameId, ply }
   setView('games')
 }
@@ -169,18 +172,95 @@ export function getStyle(): StyleProfile {
   return style
 }
 
-/** Game needs plus the extra weight of risky tendencies, and the lines that explain them. */
-export function trainingWeights(): { weights: Map<string, number>; notes: SessionPlan['rationale'] } {
+/** Game and tendency needs, without the coach plan. */
+function baseNeeds(): Map<string, number> {
   const weights = new Map(needWeights(getProfile()))
-  const style = getStyle()
-  for (const [id, w] of traitNeeds(style)) weights.set(id, Math.max(weights.get(id) ?? 0, w))
-  const notes = style.traits.filter((t) => t.trains.length > 0).slice(0, 2).map((t) => ({ key: 'rationale.trait.' + t.id, params: {} }))
-  return { weights, notes }
+  for (const [id, w] of traitNeeds(getStyle())) weights.set(id, Math.max(weights.get(id) ?? 0, w))
+  return weights
+}
+
+/** How a concept stands now, for the deterministic layer that keeps an AI plan current. */
+export function conceptNow(id: string, needs = baseNeeds()): ConceptNow {
+  return {
+    ...(app.learner.competencies[id] ? { stage: app.learner.competencies[id]!.stage } : {}),
+    need: needs.get(id) ?? 0,
+    fixed: getProfile().evolution?.fixed.includes(id) ?? false
+  }
+}
+
+/**
+ * What the planner receives: game needs plus the extra weight of risky tendencies, and, with a
+ * coach plan in force, its focus (minus what the learner has since mastered), the concepts it
+ * skips and the session mix.
+ */
+export function trainingOptions(): Required<Pick<PlanOptions, 'gameNeeds' | 'notes'>> & PlanOptions {
+  const needs = baseNeeds()
+  const weights = new Map(needs)
+  const notes: SessionPlan['rationale'] = getStyle().traits.filter((t) => t.trains.length > 0).slice(0, 2).map((t) => ({ key: 'rationale.trait.' + t.id, params: {} }))
+  const coach = app.learner.coachPlan
+  if (!coach) return { gameNeeds: weights, notes }
+  const now = (id: string) => conceptNow(id, needs)
+  const focus = effectiveFocus(coach, now)
+  for (const f of focus) weights.set(f.id, Math.max(weights.get(f.id) ?? 0, f.weight))
+  const skip = new Set(effectiveSkip(coach, now))
+  if (focus.length) notes.unshift({ key: 'rationale.coach', params: { concepts: focus.map((f) => compTitle(f.id)).join(', ') } })
+  if (skip.size) notes.push({ key: 'rationale.coachSkip', params: { count: skip.size } })
+  return { gameNeeds: weights, notes, skip, mix: { personal: MIX_FACTOR[coach.mix.personal], newConcepts: MIX_FACTOR[coach.mix.newConcepts] } }
+}
+
+const stageSnapshot = () =>
+  Object.fromEntries(Object.entries(app.learner.competencies).filter(([, c]) => c.stage !== 'unseen').map(([id, c]) => [id, c.stage as string]))
+
+/** Puts a plan in force: planner weights, skipped concepts, session mix, routine, session length and week. */
+export function applyCoachPlan(plan: CoachPlan, sourceAt: number, model: string, now = Date.now()): void {
+  const prevMinutes = app.learner.coachPlan?.prevMinutes ?? app.learner.settings.defaultMinutes
+  app.learner.coachPlan = { ...$state.snapshot(plan), appliedAt: now, sourceAt, model, prevMinutes, done: [], stages: stageSnapshot() }
+  updateSettings({ defaultMinutes: plan.minutes })
+}
+
+/** Back to the plan without AI, with the session length the learner had before; automatic updates stop. */
+export function clearCoachPlan(): void {
+  const plan = app.learner.coachPlan
+  if (!plan) return
+  delete app.learner.coachPlan
+  const coach = app.learner.settings.coach
+  updateSettings({ defaultMinutes: plan.prevMinutes, ...(coach ? { coach: { ...coach, auto: false } } : {}) })
+}
+
+/** Records an activity against the plan's week (a session, an assessment game, a review of a game). */
+export function markCoachActivity(kind: CoachActivity, now = Date.now()): void {
+  const plan = app.learner.coachPlan
+  if (!plan) return
+  const done = markCoachDone(plan, kind, now)
+  if (done) {
+    plan.done = done
+    persistSoon()
+  }
+}
+
+/** Why the AI plan should be rewritten now (new evidence since it was applied), or null. */
+export function coachRefreshReason(now = Date.now()): RefreshReason | null {
+  const learner = app.learner
+  const plan = learner.coachPlan
+  const since = plan?.appliedAt ?? 0
+  const analysed = learner.games.filter((g) => g.analyzedAt !== undefined && g.analyzedAt > since)
+  const stages = plan?.stages ?? {}
+  const changed = Object.entries(learner.competencies).filter(([id, c]) => c.stage !== 'unseen' && stages[id] !== c.stage).length
+  return refreshReason({
+    now,
+    ...(plan ? { plan: { appliedAt: plan.appliedAt, over: coachProgress(plan, now).over } } : {}),
+    ...(learner.coachAuto ? { last: learner.coachAuto } : {}),
+    hasData: learner.games.some((g) => g.analyzedAt !== undefined) || learner.history.length >= 2,
+    newGames: analysed.filter((g) => g.source !== 'assessment').length,
+    newAssessments: analysed.filter((g) => g.source === 'assessment').length,
+    newSessions: learner.history.filter((h) => h.endedAt > since).length,
+    stageChanges: changed
+  })
 }
 
 /** What the optional written report sends: aggregated statistics only (see coachLlm.ts). */
 export function reportPayload(): ReportPayload {
-  return buildReportPayload(getProfile(), getStyle(), app.learner, { comp: compTitle, trait: traitText })
+  return buildReportPayload(getProfile(), getStyle(), app.learner, { comp: compTitle, trait: traitText }, Date.now())
 }
 
 function gamesChanged(): void {
@@ -202,8 +282,7 @@ export function refreshPlacement(now = Date.now()): void {
 // ---------- Sessions ----------
 
 export function plannedSession(minutes: number, now = Date.now()): SessionPlan {
-  const { weights, notes } = trainingWeights()
-  return buildSessionPlan(app.learner, BASE_EXERCISES, minutes, now, { gameNeeds: weights, notes })
+  return buildSessionPlan(app.learner, BASE_EXERCISES, minutes, now, trainingOptions())
 }
 
 export function beginSession(minutes: number, now = Date.now()): SessionPlan | null {
@@ -417,6 +496,7 @@ export async function finishActiveSession(now = Date.now()): Promise<{ record: S
   }
   learner.history.push(record)
   if (learner.history.length > 300) learner.history = learner.history.slice(-300)
+  markCoachActivity(as.plan.id.startsWith('review-') ? 'review' : 'train', now)
   learner.activeSession = undefined
   const summary = summarizeSession(record, learner, BASE_EXERCISES)
   // «Próximo objetivo» is what the next plan will actually train, never a guess that disagrees with it.
@@ -530,6 +610,7 @@ export function storeAnalyzedGame(analyzed: AnalyzedGame, learnerSide?: 'w' | 'b
     }
   }
   game.evidenceApplied = applied
+  if (game.source === 'assessment' && !existing) markCoachActivity('assessment', at)
   if (existingIdx >= 0) learner.games[existingIdx] = game
   else learner.games.push(game)
   gamesChanged()

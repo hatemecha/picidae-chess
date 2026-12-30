@@ -633,3 +633,14 @@ html { scroll-padding-top: 68px; }
 @keyframes settle {
   from { opacity: 0; transform: translateY(5px); }
 }
+
+/* Full screen while playing (FullscreenToggle): only the game, without the app chrome. */
+:root:fullscreen { --bottom-nav: 0px; }
+:root:fullscreen .topbar, :root:fullscreen .nav, :root:fullscreen .match-head { display: none; }
+:root:fullscreen body { overflow-y: auto; }
+:root:fullscreen .page { max-width: none; padding: 24px 20px; }
+/* Board side in full screen: the height left by the head and the keyboard line, leaving room for the side panel. */
+:root:fullscreen { --fs-board: min(calc(100dvh - 132px), calc(100vw - 500px), 1040px); }
+@media (max-width: 900px) {
+  :root:fullscreen { --fs-board: min(calc(100vw - 32px), calc(100dvh - 260px)); }
+}
