@@ -12,6 +12,7 @@ import {
 } from './domain/mastery'
 import { migrateLearnerState, CURRENT_VERSION } from './domain/migrations'
 import { buildProfile, needWeights, placementFromGames, type PlayerProfile } from './domain/profile'
+import { findPatterns, trainablePositions, type Pattern } from './domain/patterns'
 import { buildStyle, traitNeeds, type StyleProfile } from './domain/style'
 import { buildReportPayload, type ReportPayload } from './coachLlm'
 import { coachProgress, effectiveFocus, effectiveSkip, markCoachDone, MIX_FACTOR, refreshReason, type CoachActivity, type CoachPlan, type ConceptNow, type RefreshReason } from './domain/coachPlan'
@@ -173,6 +174,25 @@ export function getStyle(): StyleProfile {
   return style
 }
 
+let patternCache: { version: number; count: number; patterns: Pattern[] } | null = null
+
+/** Concrete mistakes that repeat across all the analysed games, costliest first. */
+export function getPatterns(): Pattern[] {
+  const version = app.gamesVersion
+  const count = app.learner.games.length
+  if (patternCache && patternCache.version === version && patternCache.count === count) return patternCache.patterns
+  const patterns = findPatterns(app.learner.games, app.learner.placement?.rating, getProfile().stageStart)
+  patternCache = { version, count, patterns }
+  return patterns
+}
+
+/** Exercises made from a pattern's positions (the learner may have none left after deleting games). */
+export function patternExercises(pattern: Pattern): string[] {
+  return trainablePositions(pattern, app.learner.games, app.learner.placement?.rating)
+    .map((c) => 'personal-' + c.gameId + '-' + c.ply)
+    .filter((id) => getExercise(id) !== undefined)
+}
+
 /** Game and tendency needs, without the coach plan. */
 function baseNeeds(): Map<string, number> {
   const weights = new Map(needWeights(getProfile()))
@@ -268,6 +288,7 @@ function gamesChanged(): void {
   app.gamesVersion++
   profileCache = null
   styleCache = null
+  patternCache = null
 }
 
 /** Updates the rating placement from rated games (never overrides a newer diagnostic placement). */
@@ -303,7 +324,7 @@ export function beginSession(minutes: number, now = Date.now()): SessionPlan | n
 }
 
 /** A short session with exactly these exercises (the positions missed in the last session). */
-export function beginReviewSession(exerciseIds: string[], now = Date.now()): SessionPlan | null {
+export function beginReviewSession(exerciseIds: string[], now = Date.now(), reasonKey = 'reason.reviewMissed'): SessionPlan | null {
   const items = exerciseIds
     .map((id) => getExercise(id))
     .filter((ex): ex is Exercise => !!ex)
@@ -314,7 +335,7 @@ export function beginReviewSession(exerciseIds: string[], now = Date.now()): Ses
     id: 'review-' + now,
     createdAt: now,
     minutes: Math.max(1, Math.round(estimatedSec / 60)),
-    blocks: [{ type: 'review', competencyId: 'mixed', titleKey: 'block.review', reasonKey: 'reason.reviewMissed', items, estimatedSec }],
+    blocks: [{ type: 'review', competencyId: 'mixed', titleKey: 'block.review', reasonKey, items, estimatedSec }],
     estimatedSec,
     rationale: []
   }

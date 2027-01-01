@@ -8,6 +8,7 @@
   import { MIN_GAMES_FOR_NEEDS, type NeedEvidence } from '../domain/profile'
   import type { CompetencyState, MasteryStage } from '../domain/types'
   import { compDomainClass, compTitle, insightText, needEvidenceText } from '../profileText'
+  import PatternList from '../components/PatternList.svelte'
   import PlayerStyle from '../components/PlayerStyle.svelte'
 
   const BASE_COMP: Record<string, string> = Object.fromEntries(BASE_EXERCISES.map((e) => [e.id, e.competencyId]))
@@ -252,6 +253,7 @@
 {/snippet}
 
 <div class="stack profile-top">
+  <PatternList />
   <PlayerStyle />
 </div>
 

@@ -232,6 +232,16 @@ export interface Evolution {
   persistent: string[]
   /** Frequent now and rare before. */
   emerging: string[]
+  /** Change in severe errors per game (now − before) with its 95 % interval. */
+  change: ChangeInterval
+}
+
+export interface ChangeInterval {
+  diff: number
+  low: number
+  high: number
+  /** False when the interval includes zero: the change cannot be told apart from chance yet. */
+  clear: boolean
 }
 
 function gameAt(g: GameRecord): number {
@@ -273,6 +283,33 @@ export function findStageSplit(chrono: GameRecord[]): { index: number; detected:
   }
   // Without a clear change, compare the older and the newer half (the best cut would exaggerate noise).
   return best.t >= 2.5 && best.rel >= 0.3 ? { index: best.index, detected: true } : { index: Math.floor(n / 2), detected: false }
+}
+
+/** Small seeded generator (mulberry32), so the same games always give the same interval. */
+function seeded(seed: number): () => number {
+  let a = seed
+  return () => {
+    a = (a + 0x6d2b79f5) | 0
+    let x = Math.imul(a ^ (a >>> 15), 1 | a)
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const RESAMPLES = 2000
+
+/** 95 % bootstrap interval of mean(now) − mean(before), resampling whole games. */
+export function changeInterval(before: number[], now: number[], seed = 20260101): ChangeInterval {
+  const random = seeded(seed)
+  const resampled = (v: number[]) => {
+    let sum = 0
+    for (let i = 0; i < v.length; i++) sum += v[Math.floor(random() * v.length)]!
+    return sum / v.length
+  }
+  const diffs = Array.from({ length: RESAMPLES }, () => resampled(now) - resampled(before)).sort((a, b) => a - b)
+  const low = diffs[Math.floor(RESAMPLES * 0.025)]!
+  const high = diffs[Math.ceil(RESAMPLES * 0.975) - 1]!
+  return { diff: round(mean(now) - mean(before), 2), low: round(low, 2), high: round(high, 2), clear: low > 0 || high < 0 }
 }
 
 function stageStats(games: GameRecord[]): StageStats {
@@ -326,7 +363,8 @@ export function buildEvolution(chrono: GameRecord[]): Evolution | undefined {
     now: stageStats(now),
     fixed: fixed.sort(byRate(rb)),
     persistent: persistent.sort(byRate(rn)),
-    emerging: emerging.sort(byRate(rn))
+    emerging: emerging.sort(byRate(rn)),
+    change: changeInterval(before.map(severeCount), now.map(severeCount))
   }
 }
 

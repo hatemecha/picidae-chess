@@ -14,6 +14,7 @@
     return getStyle()
   })
   const evo = $derived(profile.evolution)
+  const signed = (n: number) => (n > 0 ? '+' : '') + formatNumber(n, 1)
 
   function stageLine(s: NonNullable<typeof evo>['before']): string {
     const parts = [t('evo.games', { games: s.games, from: shortDate(s.from), to: shortDate(s.to) }), t('evo.severe', { n: formatNumber(s.severePerGame, 1) })]
@@ -80,6 +81,7 @@
       <div><h3 class="small subtle">{t('evo.before')}</h3><p class="small num">{stageLine(evo.before)}</p></div>
       <div><h3 class="small subtle">{t('evo.now')}</h3><p class="small num">{stageLine(evo.now)}</p></div>
     </div>
+    <p class="small subtle" style="margin-top: 10px;">{t(evo.change.clear ? 'evo.clear' : 'evo.unclear', { low: signed(evo.change.low), high: signed(evo.change.high) })}</p>
     {#each [['fixed', evo.fixed], ['persistent', evo.persistent], ['emerging', evo.emerging]] as [kind, list] (kind)}
       {#if (list as string[]).length}
         <div class="evo-list">
