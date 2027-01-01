@@ -30,6 +30,8 @@ No se enlaza Stockfish desde un CDN externo: va incluido en dist/engine/ para fu
 
 FlawChess (github.com/flawchess/flawchess, AGPL-3.0) se ha estudiado como referencia de producto: qué problemas resuelve (puzzles personales a partir de errores, prácticas de comprobación de amenazas y blunders, etiquetado por motivos) y cómo estructura su análisis. **No se ha reutilizado código**: Picidae es una implementación independiente con stack y arquitectura distintos, por lo que no hereda obligaciones AGPL de FlawChess. Si en el futuro se reutilizara código AGPL, habría que revisar la compatibilidad y la licencia global antes de integrarlo.
 
+Cerno (github.com/pablosaez21/cerno, AGPL-3.0) se estudió con el mismo criterio. De ahí vienen solo ideas de producto: separar los errores humanos de las jugadas de motor, patrones con todas sus posiciones, una revisión cómoda y el análisis en paralelo. **No se ha copiado código, textos ni su biblioteca de ejercicios**, y la dificultad se estima de otra forma (Stockfish a profundidad fija, no Maia). De los motores Julia (github.com/anandh8x/julia, MIT) y Regicide (github.com/Adolanium/regicide, MIT) tampoco se ha copiado código.
+
 Lichess (lila, AGPL-3.0) no se reutiliza como código. Se consume su API pública y su base de puzzles CC0. El único recurso que procede de su repositorio es el juego de piezas cburnett, que **no** está bajo la AGPL de lila sino bajo GPLv2+ de su autor (así lo indica el COPYING.md de lila); se redistribuye sin modificar con su aviso. No se copian sonidos, fuentes ni otros recursos.
 
 ## Datos y contenido

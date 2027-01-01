@@ -116,11 +116,11 @@ Reanalizar una partida no vuelve a aplicar evidencia (limitación conocida). Las
 
 Es la fuente principal de adaptación cuando el jugador vincula una cuenta o importa partidas. Todo está en `src/lib/domain/profile.ts` (puro y determinista).
 
-**Descarga.** Lichess: `/api/games/user/{usuario}?max=60&perfType=bullet,blitz,rapid,classical,correspondence&pgnInJson=true&evals=true&clocks=true&opening=true` (NDJSON; incremental con `since`). Chess.com: archivos mensuales de los últimos 4 meses. Se descartan variantes y posiciones iniciales personalizadas. Sincronización automática al abrir la app si han pasado más de 3 h (desactivable).
+**Descarga.** Lichess: `/api/games/user/{usuario}?max={partidas}&perfType={ritmos}&pgnInJson=true&evals=true&clocks=true&opening=true` (NDJSON; incremental con `since`). Chess.com: archivos mensuales de los últimos 4 meses. Por defecto se piden 60 partidas de todos los ritmos; ambas cosas se cambian en Ajustes, y las partidas guardadas de un ritmo excluido no se borran pero dejan de contar en el perfil. Se descartan variantes y posiciones iniciales personalizadas. Sincronización automática al abrir la app si han pasado más de 3 h (desactivable).
 
 **Análisis híbrido.** Si Lichess ya analizó la partida, `analysis[i]` da la evaluación (punto de vista blanco) tras la jugada i y, en las jugadas señaladas, la mejor alternativa (`best`, `variation`); en PGN se leen `[%eval]`. Esas evaluaciones se usan tal cual. Stockfish local solo evalúa posiciones sin evaluación o errores sin mejor jugada conocida. Sin evaluación previa, la partida se analiza entera en local (profundidad 10 por defecto en segundo plano).
 
-**Errores ponderados.** Grave 3, error 2, imprecisión 1, +1 si se dejó escapar una victoria; los de confianza conceptual baja cuentan la mitad. Se agregan por competencia y por partida.
+**Errores ponderados.** Grave 3, error 2, imprecisión 1, +1 si se dejó escapar una victoria; los de confianza conceptual baja cuentan la mitad. Se agregan por competencia y por partida. Lo que probablemente era muy difícil para el nivel del jugador cuenta un 25 % (véase «Alcance de un error»).
 
 **Señales adicionales.**
 
@@ -130,13 +130,42 @@ Es la fuente principal de adaptación cuando el jugador vincula una cuenta o imp
 - *Ventaja no convertida:* la serie de evaluación del jugador supera +300 cp desde la jugada 6 y la partida no se gana → +2 a «Técnica y conversión».
 - *Apertura que sale mal:* en aperturas jugadas ≥ 3 veces con el mismo color, evaluación media tras la jugada 12 ≤ −0,8 → suma a «Principios de apertura».
 
-**Recencia y etapas.** Las partidas nuevas pesan más: el peso de una partida se reduce a la mitad cada 10 partidas (`RECENCY_HALF_LIFE_GAMES`) y cada 120 días (`RECENCY_HALF_LIFE_DAYS`) antes de la más reciente (no antes de hoy, para que una pausa no borre el historial). Con ≥ 10 partidas analizadas se busca un **cambio de nivel**: el corte (≥ 5 partidas a cada lado) con mayor estadístico t de dos muestras sobre la gravedad de errores por partida. Cuenta como cambio si t ≥ 2,5 y las medias difieren ≥ 30 %. Si lo hay, las partidas anteriores valen además un 25 % (`BEFORE_STAGE_WEIGHT`) y las cifras que se citan en frases (reloj, conversión, aperturas) se calculan solo con la etapa actual. Si no lo hay, se comparan la mitad antigua y la reciente sin cambiar los pesos. Por competencia (gravedad ponderada por partida en cada etapa, umbral `FREQUENT_RATE` = 0,4): **corregida** si era frecuente antes (≥ 3 partidas) y ahora vale ≤ 35 % de lo anterior; **persistente** si es frecuente en las dos y ahora vale ≥ 60 %; **nueva** si es frecuente ahora (≥ 2 partidas) y antes valía ≤ 35 %. Las corregidas no se listan como necesidad.
+**Recencia y etapas.** Las partidas nuevas pesan más: el peso de una partida se reduce a la mitad cada 10 partidas (`RECENCY_HALF_LIFE_GAMES`) y cada 120 días (`RECENCY_HALF_LIFE_DAYS`) antes de la más reciente (no antes de hoy, para que una pausa no borre el historial). Con ≥ 10 partidas analizadas se busca un **cambio de nivel**: el corte (≥ 5 partidas a cada lado) con mayor estadístico t de dos muestras sobre la gravedad de errores por partida. Cuenta como cambio si t ≥ 2,5 y las medias difieren ≥ 30 %. Si lo hay, las partidas anteriores valen además un 25 % (`BEFORE_STAGE_WEIGHT`) y las cifras que se citan en frases (reloj, conversión, aperturas) se calculan solo con la etapa actual. Si no lo hay, se comparan la mitad antigua y la reciente sin cambiar los pesos. Por competencia (gravedad ponderada por partida en cada etapa, umbral `FREQUENT_RATE` = 0,4): **corregida** si era frecuente antes (≥ 3 partidas) y ahora vale ≤ 35 % de lo anterior; **persistente** si es frecuente en las dos y ahora vale ≥ 60 %; **nueva** si es frecuente ahora (≥ 2 partidas) y antes valía ≤ 35 %. Las corregidas no se listan como necesidad y se muestran como «casi desapareció», no como demostradas.
+
+**¿Cambio o azar?** La diferencia de errores graves por partida entre las dos etapas lleva un intervalo del 95 % por remuestreo de partidas enteras (2.000 repeticiones, semilla fija: las mismas partidas dan siempre el mismo intervalo). Si incluye el cero, el texto dice que todavía no se distingue del azar. Límite: cuando el corte se eligió por ser el más marcado, el intervalo es algo optimista.
 
 **Necesidad.** perGame = peso ponderado por recencia / suma de pesos; score = perGame / máximo (0..1). Confianza por número efectivo de partidas (suma de pesos de las partidas donde aparece): alta si ≥ 3 con una suma total ≥ 6, media si ≥ 1,2, baja en otro caso. Se requieren ≥ 3 partidas analizadas. Las necesidades de confianza baja se muestran como «Indicio» pero **no mueven el plan**. Para el planificador, las necesidades se renormalizan solo entre competencias entrenables con ejercicios (una necesidad de reloj dominante no debe ocultar la táctica que falla).
 
 **Observaciones.** Frases deterministas con sus números: necesidad principal, jugadas precipitadas (≥ 2), apuro de tiempo (≥ 2 y ≥ 25 % de los errores serios con reloj), derrotas por tiempo (≥ 2), conversión (≥ 3 partidas ganadoras y ≥ 30 % sin convertir), fase dominante (≥ 50 % del peso), apertura problemática.
 
 **Ubicación por nivel.** Con ≥ 3 partidas puntuadas, el nivel es la mediana de las últimas 20 del ritmo con más peso (se prefieren ritmos lentos salvo que uno rápido tenga claramente más partidas). Chess.com se convierte a escala Lichess sumando `clamp(300 − 0,2 × (r − 1200), 100, 300)` (aproximación a comparativas públicas, no una tabla oficial). Cada competencia tiene un rating típico de dominio (`TYPICAL_RATING`); si el nivel lo supera en 200 puntos, la competencia y sus prerrequisitos se marcan como **asumidos**: cuentan como satisfechos para desbloquear el grafo, valen 0,6 en debilidad y no se introducen desde cero. Siguen entrenándose si tus partidas muestran errores en ellos.
+
+### Alcance de un error (`src/lib/domain/reach.ts`)
+
+Un error del que se puede aprender es uno que se podía evitar. Tras el análisis, una pasada en segundo plano busca cada error propio a profundidad fija 12 con la memoria del motor vacía (con ella llena, la mejor jugada aparecería ya a profundidad 1) y guarda dos cosas:
+
+- **Castigo inmediato:** el rival puede dar mate en una o ganar al menos dos puntos netos en la jugada siguiente.
+- **Dificultad de la mejor jugada:** combinación lineal de la profundidad desde la que la jugada y su valoración dejan de cambiar y de si es captura, jaque, mate o jugada tranquila.
+
+La etiqueta se calcula al leer, así que cambia con el nivel del jugador (*r*): **a tu alcance** si hay castigo inmediato o la dificultad es ≤ max(min(1300, r + 100), r − 250); **muy difícil** si es ≥ max(1650, r + 250); en medio, o si la búsqueda prefiere otra jugada, no se dice nada. El número nunca se muestra.
+
+*Calibración* (`npx tsx scripts/calibrate-reach.ts`): pesos ajustados con 1.544 puzzles de Lichess del repositorio, 457 de ellos reservados para comprobar. En la parte reservada la correlación de Spearman con el rating es 0,43 y el error medio 343 puntos (397 prediciendo siempre la media). Es poco para una posición suelta, y por eso solo se usan los extremos:
+
+| Nivel | «A tu alcance»: puzzles de como mucho +200 | «Muy difícil»: puzzles de más de +200 |
+|---|---|---|
+| 1200 | 75 % (48 % en el total) | 81 % (52 % en el total) |
+| 1500 | 89 % (63 %) | 76 % |
+| 1800 | 87 % (79 %) | casi no se usa |
+
+Por debajo de ~1000 «a tu alcance» sale solo del castigo inmediato. Los puzzles son tácticos: las jugadas tranquilas quedan peor estimadas.
+
+*Uso:* lo muy difícil pesa un 25 % en las necesidades y en los patrones, no entra como ejercicio personal nuevo (los repasos ya empezados siguen) y va al final en las preguntas tras la partida de evaluación. Sin medir, todo cuenta como siempre.
+
+### Patrones que se repiten (`src/lib/domain/patterns.ts`)
+
+Agrupan errores por algo concreto de la posición y conservan **todas** las posiciones. Cada error serio tiene como mucho una causa, en este orden: permite mate, no ve un mate, pierde una pieza en una jugada, no ve un ataque doble, no captura material gratis (≥ 2 puntos netos). Además, sin excluir lo anterior: la misma jugada mala en la misma posición (sin contar los contadores de jugadas) y la ventaja ganadora que no acabó en victoria (un caso por partida, el que más perdió).
+
+Mínimo 3 casos en 3 partidas; 2 partidas para la misma jugada repetida. Las imprecisiones no cuentan. Se ordenan por la probabilidad de victoria perdida por partida, ponderada por recencia y alcance. «Entrenar» crea una sesión con hasta 10 de esas posiciones, primero las que no eran muy difíciles.
 
 ### Tendencias de juego (`src/lib/domain/style.ts`)
 
@@ -314,7 +343,7 @@ Ninguna explicación de jugada usa un LLM. Si no hay consecuencia simple detecta
 
 - Un ejercicio por error del lado analizado (si se indicó lado) con id personal-{gameId}-{ply}.
 - FEN = posición antes del error; lado = color del jugador; solución = mejor jugada + hasta 2 plies de la PV si son legales; sin alternativas (solución táctica concreta).
-- Rating proxy = clamp(1000 + cpLoss/4, 900, 2100); modalidad conversion en final, defense si missedDefense, calculation si inaccuracy, pattern en el resto. Es una etiqueta de dificultad aproximada, no un Elo.
+- Rating proxy = la dificultad medida en «Alcance de un error», entre 900 y 2100; hasta que se mide, clamp(1000 + cpLoss/4, 900, 2100); modalidad conversion en final, defense si missedDefense, calculation si inaccuracy, pattern en el resto. Es una etiqueta de dificultad aproximada, no un Elo.
 - Se deduplican por id y se eliminan al borrar o reanalizar la partida (junto con sus tarjetas y estadísticas).
 
 ## 11. Feedback en sesión

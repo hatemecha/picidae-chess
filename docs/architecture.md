@@ -27,11 +27,15 @@ src/
       diagnostic.ts            Evaluación adaptativa por áreas y parada temprana
       analysis.ts              Evaluación PGN, clasificación de errores, inferencia de competencia, ejercicios personales
       migrations.ts            Esquema versionado y migración v1→v2
+      reach.ts                 Alcance de un error: medida, calibración y etiqueta
+      patterns.ts              Errores que se repiten, con todas sus posiciones
       *.test.ts                Tests unitarios e integración de dominio y contenido
       testHelpers.ts           Fixtures de test
     engine/
       stockfish.ts             Cliente UCI tipado sobre Worker + parser de líneas info + EvalProvider
-      client.ts                Singleton, estado de carga, mapeo Elo→Skill Level
+      client.ts                Motor para jugar, motor de análisis, estado de carga, mapeo Elo→Skill Level
+      pool.ts                  Reparto de partidas entre varios motores y tiempo restante (puro)
+      reachSearch.ts           Búsqueda a profundidad fija que mide el alcance de un error
     content/
       authored.ts              Ejercicios propios bilingües (reglas, visión, estrategia, juego)
       lichess.generated.json   Semilla generada y verificada (CC0)
@@ -41,12 +45,15 @@ src/
       index.svelte.ts          Runa reactiva de idioma, t(), pick(), formatNumber()
     components/
       Board.svelte             Tablero accesible: grid ARIA, teclado, promoción, flechas SVG, coordenadas
+      PatternList.svelte       Patrones del perfil con tablero, recorrido y entrenamiento
+      EvalBar.svelte           Barra de evaluación vertical
       PlanPreview.svelte       Vista previa de plan y razones
     views/
       TrainView.svelte         Pantalla principal «Entrenar», tiempo, reanudar
       SessionView.svelte       Motor de sesión: move/choice/play, pistas, feedback, juego vs Stockfish, resumen
       DiagnosisView.svelte     Flujo de evaluación adaptativa
       ProgressView.svelte      Métricas, tabla de competencias, detalles, exportar informe
+      GameReview.svelte        Revisión de una partida: tablero, barra y gráfico, lista de jugadas, teclado, recorrido de un patrón
       GamesView.svelte         Importación PGN/Lichess/Chess.com, análisis, errores, partidas
       SettingsView.svelte      Ajustes, datos, exportar/importar/borrar, metodología
     state.svelte.ts            Estado global reactivo ($state) y acciones con efectos
@@ -77,7 +84,7 @@ engine/stockfish  → Web Worker (solo navegador; EvalProvider permite fakes en 
 
 ### LearnerState (v3)
 
-- settings: idioma, tema (oscuro por defecto, claro o sistema), minutos por defecto, noPressure, coordinates, reducedMotion, engineDepth, bulkDepth (análisis en segundo plano), autoSync, sound y cuentas vinculadas (usuario público de Lichess/Chess.com; nunca credenciales).
+- settings: idioma, tema (oscuro por defecto, claro o sistema), minutos por defecto, noPressure, coordinates, reducedMotion, engineDepth, bulkDepth (análisis en segundo plano), speeds (ritmos que cuentan), syncGames (partidas por descarga), autoSync, sound y cuentas vinculadas (usuario público de Lichess/Chess.com; nunca credenciales).
 - competencies: por id, habilidad/incertidumbre, intentos, precisión, tiempo medio, evidencias por ítem, retención, evidencia de partidas, etapa e historial.
 - cards: tarjeta FSRS serializada por id de ejercicio.
 - exerciseStats: contadores por ejercicio (vistas, sin ayuda, mejor tiempo).
@@ -106,7 +113,7 @@ engine/stockfish  → Web Worker (solo navegador; EvalProvider permite fakes en 
 ## Sincronización de cuentas (sync.svelte.ts)
 
 - linkAccount valida el usuario (`/api/user/{u}` o `api.chess.com/pub/player/{u}`), lo guarda y lanza syncNow. maybeAutoSync se ejecuta al arrancar si hay cuenta, autoSync está activo y han pasado más de 3 h.
-- syncNow descarga partidas nuevas (Lichess NDJSON con evals y relojes; Chess.com por archivos mensuales), las añade sin duplicar (id por hash de origen+id) y deja en cola las que tienen lado conocido.
+- syncNow descarga partidas nuevas (Lichess NDJSON con evals y relojes; Chess.com por archivos mensuales), las añade sin duplicar (id por hash de origen+id) y deja en cola las que tienen lado conocido. Al añadir un ritmo o subir el número de partidas se borra el cursor, para volver a mirar el historial. Al terminar, measurePending mide el alcance de los errores mientras el motor está libre.
 - analyzePending procesa la cola de una en una, de la más reciente a la más antigua, con el provider perezoso (`lazyProvider`): si la partida trae evaluaciones de Lichess, Stockfish ni siquiera se carga. Cada partida analizada se guarda inmediatamente, así el perfil y el plan cambian mientras sigue la cola. Se puede detener; errores 404/429/red se muestran con mensajes específicos.
 - El perfil (getProfile) se memoriza por versión de partidas (app.gamesVersion) para no recalcularlo en cada render.
 
@@ -120,10 +127,10 @@ Los ~1.560 puzzles viven en un JSON minificado (1,47 MB, 166 KB gzip) que se imp
 - Se ejecuta en un Web Worker dedicado: new Worker('/engine/stockfish-19-lite-single.js'). El hilo principal solo intercambia cadenas UCI.
 - StockfishEngine serializa operaciones en una cola (una búsqueda a la vez), envía uci/isready al inicializar, position fen + go depth/movetime, parsea info (depth, score cp/mate, pv) y bestmove.
 - **Cancelación:** en análisis de partidas se pasa AbortSignal; al abortar se envía stop al motor, se espera bestmove y se rechaza con AbortError. La UI de Partidas tiene botón Cancelar; entre posiciones se comprueba la señal. No se terminan workers por cancelar; se reutiliza el mismo.
-- **Concurrencia:** un único worker perezoso (client.ts) compartido entre juego guiado y análisis. ensureEngine evita inicializaciones duplicadas y guarda engineStatus (idle/loading/ready/error). Si el worker falla o muere (onerror/messageerror), se rechazan las operaciones pendientes, se termina y se recrea en el siguiente intento. Cada búsqueda tiene un tiempo máximo de seguridad.
+- **Concurrencia:** el motor contra el que se juega tiene su propio worker perezoso (client.ts), así una respuesta nunca espera al análisis. El análisis de partidas usa de 1 a 3 workers (pool.ts: núcleos / 2 − 1; uno en móviles o con menos de 4 GB) que toman la siguiente partida al quedar libres. Cada partida empieza con `ucinewgame` y sin caché común: el orden no cambia el resultado. Si un worker falla, su partida vuelve a la cola y la termina otro; los extra se cierran al acabar. En un equipo de 16 núcleos, 20 partidas pasaron de ~15 s con un motor a ~9 s con tres, con resultados idénticos. ensureEngine evita inicializaciones duplicadas y guarda engineStatus (idle/loading/ready/error). Si el worker falla o muere (onerror/messageerror), se rechazan las operaciones pendientes, se termina y se recrea en el siguiente intento. Cada búsqueda tiene un tiempo máximo de seguridad.
 - **Análisis limpio:** antes de analizar se restablece Skill Level 20 (el juego guiado lo baja) y las líneas MultiPV se filtran por índice, para que una partida guiada no contamine el análisis.
 - **Juego guiado:** setoption Skill Level (0..20) mapeado de Elo 800..2400; movetime 350–600 ms. ucinewgame antes de cada jugada del motor.
-- **Límites y memoria:** lite single es monohilo y de red pequeña; profundidad por defecto 12 (configurable 6–18). El análisis de PGN es secuencial; una partida de 80 jugadas a profundidad 12 puede tardar minutos en móvil: la UI muestra progreso y permite cancelar. Caché de evaluaciones en memoria por FEN+profundidad durante la importación (EngineCache), no persistente.
+- **Límites y memoria:** lite single es monohilo y de red pequeña; profundidad por defecto 12 (configurable 6–18). Dentro de una partida las posiciones van en orden; una partida de 80 jugadas a profundidad 12 puede tardar minutos en móvil: la UI muestra progreso y permite cancelar.
 - **Fallback:** si Worker no existe o falla la carga, la UI lo indica y permite omitir el ejercicio de juego sin penalización; el análisis de partidas muestra error.
 
 ## Análisis de partidas
