@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { asset } from '../asset'
   import { app, deleteAllData, exportDataJson, importDataJson, persistSoon, reportPayload, updateGameFilter, updateSettings } from '../state.svelte'
   import { untrack } from 'svelte'
-  import { CoachError, DEFAULT_MODELS, listModels, type ModelOption } from '../coachLlm'
+  import { coachProviders, CoachError, DEFAULT_MODELS, listModels, type ModelOption } from '../coachLlm'
   import { SPEEDS, type CoachSettings, type Speed } from '../domain/types'
   import { t } from '../i18n/index.svelte'
 
@@ -164,7 +165,7 @@
 
       <label class="bird-option" for="bird-knights">
         <input id="bird-knights" type="checkbox" checked={app.learner.settings.woodpeckerKnights} onchange={(e) => updateSettings({ woodpeckerKnights: (e.currentTarget as HTMLInputElement).checked })} />
-        <span class="bird-tile" aria-hidden="true"><img src="/pieces/picidae/wN.svg" alt="" /><img src="/pieces/picidae/bN.svg" alt="" /></span>
+        <span class="bird-tile" aria-hidden="true"><img src={asset('pieces/picidae/wN.svg')} alt="" /><img src={asset('pieces/picidae/bN.svg')} alt="" /></span>
         <span>
           <span class="field-label">{t('settings.woodpecker')}</span>
           <span class="field-hint" style="display: block;">{t('settings.woodpeckerDesc')}</span>
@@ -255,7 +256,7 @@
         <div class="field" role="group" aria-labelledby="coach-provider-label">
           <span class="field-label" id="coach-provider-label">{t('settings.coachProvider')}</span>
           <div class="chips">
-            {#each ['manual', 'opencodeGo', 'opencode', 'anthropic', 'openai'] as const as prov (prov)}
+            {#each coachProviders(coach.provider) as prov (prov)}
               <button type="button" class="chip" aria-pressed={coach.provider === prov} onclick={() => chooseProvider(prov)}>{t('settings.coachProvider.' + prov)}</button>
             {/each}
           </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asset } from '../asset'
   import { untrack } from 'svelte'
   import { draftAnswers, discardDraft } from './DiagnosisView.svelte'
   import { app, beginSession, discardActiveSession, getProfile, getStyle, plannedSession, restoreActiveSession, setView, updateSettings } from '../state.svelte'
@@ -198,7 +199,7 @@
             { title: 'onboarding.fromZero', action: () => beginSession(5), note: 'onboarding.learn', piece: 'P' }
           ] as route}
             <button type="button" class="route" aria-label={t(route.title)} onclick={route.action}>
-              <img src="/pieces/classic/w{route.piece}.svg" alt="" />
+              <img src={asset(`pieces/classic/w${route.piece}.svg`)} alt="" />
               <span><strong>{t(route.title)}</strong><span class="small subtle">{t(route.note)}</span></span>
               <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
             </button>
@@ -217,7 +218,7 @@
       <div class="card now" data-door={main.id}>
         <p class="now-flag small">{t('home.recommended')}</p>
         <div class="now-head">
-          <img src="/pieces/classic/w{main.piece}.svg" alt="" aria-hidden="true" />
+          <img src={asset(`pieces/classic/w${main.piece}.svg`)} alt="" aria-hidden="true" />
           <h2>{main.title}</h2>
         </div>
         <p id="next-reason">{t(next.key, next.params)}</p>

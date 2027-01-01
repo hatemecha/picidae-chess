@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asset } from '../asset'
   import { Chess, type Square } from 'chess.js'
   import { onMount, onDestroy } from 'svelte'
   import Board from '../components/Board.svelte'
@@ -999,7 +1000,7 @@
             <img src={pieceSrc('b', 'p')} alt="" />
           </span>
         {:else if exercise.kind === 'move' || exercise.kind === 'play'}
-          <span class="turn"><img class="turn-king" src="/pieces/classic/{exercise.side}K.svg" alt="" aria-hidden="true" />{t('session.turn.' + exercise.side)}</span>
+          <span class="turn"><img class="turn-king" src={asset(`pieces/classic/${exercise.side}K.svg`)} alt="" aria-hidden="true" />{t('session.turn.' + exercise.side)}</span>
         {/if}
         {#if !guided}<span class="concept {domClass(comp.id)}"><span class="dom-dot" aria-hidden="true"></span>{capture ? t('block.application') : pick(comp.title)}</span>{/if}
         {#if exercise.kind === 'move' && exercise.solution.length > 1}

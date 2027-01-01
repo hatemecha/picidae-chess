@@ -924,7 +924,7 @@ export const es = {
   'coach.report.error.balanceConsole': 'Tu workspace no tiene saldo de crédito en OpenCode Console. Si usas la suscripción Go, elige «OpenCode Go» en Ajustes.',
   'review.coachTitle': 'Ajusta tu entrenamiento con IA',
   'review.coachBody': 'Lee esta partida junto con tu perfil y ajusta prioridades, lo que ya no hace falta practicar y los pasos de la semana.',
-  'review.coachOff': 'Actívalo en Ajustes con tu suscripción OpenCode Go u otro proveedor.',
+  'review.coachOff': 'Actívalo en Ajustes con el proveedor que prefieras.',
   'review.coachManual': 'Con el modo copiar y pegar, los datos se copian desde tu perfil.',
   'review.coachRun': 'Ajustar mi plan con IA',
   'review.coachSetup': 'Configurar la IA',

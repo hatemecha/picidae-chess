@@ -3,6 +3,7 @@ import './app.css'
 import App from './App.svelte'
 import { app, initApp } from './lib/state.svelte'
 import { maybeAutoSync } from './lib/sync.svelte'
+import { asset } from './lib/asset'
 import { setUpdateHandler } from './lib/update'
 
 mount(App, { target: document.getElementById('app')! })
@@ -13,7 +14,7 @@ void initApp().then(() => {
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js')
+      .register(asset('sw.js'))
       .then((reg) => {
         const watch = (worker: ServiceWorker | null) => {
           worker?.addEventListener('statechange', () => {

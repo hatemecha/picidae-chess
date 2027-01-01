@@ -156,7 +156,8 @@ Las llamadas a APIs externas se hacen con fetch directo desde el navegador, con 
 - vite.config.ts incluye un plugin propio (swPlugin) que tras el build enumera recursivamente dist/ y genera dist/sw.js con precache de todos los archivos (incluido engine/).
 - Estrategia: navegaciones network-first con caída a /index.html cacheado; recursos de mismo origen cache-first. La versión es un hash del contenido de dist/ (un build idéntico no fuerza a descargar de nuevo el WASM). Una versión nueva queda en espera y la app muestra «Hay una versión nueva» con botón para activarla (skipWaiting por mensaje) y recargar.
 - Registro del service worker solo en producción (import.meta.env.PROD).
-- Despliegue: cualquier hosting estático (GitHub Pages, Netlify, Cloudflare Pages, Nginx) sirviendo dist/. Debe servirse por HTTPS (o localhost) para PWA/Worker. No requiere configuración de backend. Para subruta habría que ajustar base y rutas del worker/sw (no incluido por defecto).
+- Despliegue: cualquier hosting estático (GitHub Pages, Netlify, Cloudflare Pages, Nginx) sirviendo dist/. Debe servirse por HTTPS (o localhost) para PWA/Worker. No requiere configuración de backend. Las rutas son relativas (`base: './'` y `asset()` para public/), así el mismo build funciona en la raíz o en una subcarpeta.
+- GitHub Pages: el trabajo `pages` de CI publica cada push a main en https://hatemecha.github.io/picidae-chess/ si pasan los tests. Se compila con `VITE_STATIC_HOST=1`, que oculta los proveedores de OpenCode: necesitan el servidor local y ahí la clave iría a un host que no puede reenviarla.
 
 ## Pruebas y CI
 

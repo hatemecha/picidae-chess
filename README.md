@@ -2,6 +2,8 @@
 
 **Entrenador de ajedrez adaptativo, minimalista, gratuito y local-first.**
 
+**[Abrir Picidae](https://hatemecha.github.io/picidae-chess/)**: funciona en el navegador, sin registro; tus datos quedan en tu dispositivo.
+
 Picidae no es una colección de puzzles ni un catálogo de cursos: es un entrenador personal que decide qué practicar, con qué dificultad y durante cuántos minutos, a partir de la evidencia acumulada sobre tus competencias. Funciona en el navegador, guarda todo en tu dispositivo y no necesita registro, backend ni servicios de pago.
 
 > Objetivo explícito: que juegues mejor fuera de la aplicación. El éxito no se mide por el tiempo dentro de la app y no se garantiza un Elo concreto. Ver [docs/methodology.md](docs/methodology.md) para reglas, evidencia y límites.

@@ -11,7 +11,7 @@ function collectFiles(dir: string, base = dir): string[] {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name)
     if (statSync(full).isDirectory()) out.push(...collectFiles(full, base))
-    else out.push('/' + relative(base, full).replaceAll('\\', '/'))
+    else out.push('./' + relative(base, full).replaceAll('\\', '/'))
   }
   return out
 }
@@ -25,7 +25,7 @@ const swPlugin = (): Plugin => {
       outDir = config.build.outDir
     },
     closeBundle() {
-      const files = collectFiles(outDir).filter((f) => f !== '/sw.js')
+      const files = collectFiles(outDir).filter((f) => f !== './sw.js')
       // Content hash: unchanged builds keep the same cache (no re-download of the 1.8 MB WASM).
       const hash = createHash('sha256')
       for (const f of files) hash.update(f).update(readFileSync(join(outDir, f)))
@@ -41,7 +41,7 @@ self.addEventListener('message', (event) => {
 })
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('picidae-') && k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())
   )
 })
 self.addEventListener('fetch', (event) => {
@@ -52,7 +52,7 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     // Network first for the document so new deployments are noticed; cached shell offline.
     event.respondWith(
-      fetch(req).catch(() => caches.match('/index.html').then((r) => r ?? Response.error()))
+      fetch(req).catch(() => caches.match('./index.html').then((r) => r ?? Response.error()))
     )
     return
   }
@@ -97,6 +97,8 @@ const opencodeProxy = {
 }
 
 export default defineConfig({
+  // Relative addresses: the same build works at the root of a domain and in a subfolder.
+  base: './',
   plugins: [svelte(), swPlugin()],
   server: { proxy: opencodeProxy },
   preview: { proxy: opencodeProxy },

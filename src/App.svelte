@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asset } from './lib/asset'
   import { app, setView, type View } from './lib/state.svelte'
   import { t } from './lib/i18n/index.svelte'
   import TrainView from './lib/views/TrainView.svelte'
@@ -128,7 +129,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <button class="brand" type="button" onclick={() => nav('train')} aria-label={t('app.title') + ' — ' + t('nav.train')}>
-        <img class="brand-mark" src="/icon.svg" alt="" aria-hidden="true" />
+        <img class="brand-mark" src={asset('icon.svg')} alt="" aria-hidden="true" />
         <span>{t('app.title')}</span>
       </button>
       <span class="topbar-status"><SyncStatus compact /></span>

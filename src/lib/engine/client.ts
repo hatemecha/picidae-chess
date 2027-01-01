@@ -1,5 +1,6 @@
 import { StockfishEngine, EngineError, type AnalyzeRequest, type EngineAnalysis, type EvalProvider } from './stockfish'
 import { poolSize, type PoolEngine } from './pool'
+import { asset } from '../asset'
 import { app } from '../state.svelte'
 
 type Status = 'loading' | 'ready' | 'error'
@@ -15,7 +16,7 @@ class Slot implements PoolEngine {
       return null
     }
     if (!this.engine?.alive) {
-      const created = new StockfishEngine('/engine/stockfish-19-lite-single.js')
+      const created = new StockfishEngine(asset('engine/stockfish-19-lite-single.js'))
       created.onCrash = () => {
         if (this.engine === created) this.engine = null
         this.onStatus('error')

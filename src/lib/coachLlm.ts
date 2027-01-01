@@ -165,7 +165,13 @@ export const SUGGESTED_MODELS: Record<CoachSettings['provider'], string[]> = {
 export const OPENCODE_PROXY = '/opencode-api/openai/v1/chat/completions'
 /** Same for the OpenCode Go subscription, which also asks clients for a session id per conversation. */
 export const OPENCODE_GO_PROXY = '/opencode-go-api/openai/v1/chat/completions'
+/** Built for a static host (GitHub Pages), where there is no local server to pass those calls on. */
+const STATIC_HOST = import.meta.env.VITE_STATIC_HOST === '1'
 const viaProxy = (p: CoachSettings['provider']) => p === 'opencode' || p === 'opencodeGo'
+
+/** Providers that can work where the app is running; one already chosen stays visible so it can be changed. */
+export const coachProviders = (current?: CoachSettings['provider']) =>
+  (['manual', 'opencodeGo', 'opencode', 'anthropic', 'openai'] as const).filter((p) => !STATIC_HOST || !viaProxy(p) || p === current)
 
 export class CoachError extends Error {
   constructor(public kind: 'auth' | 'network' | 'http' | 'empty' | 'balance' | 'balanceConsole' | 'rate' | 'proxy', public status?: number) {
@@ -255,6 +261,8 @@ export async function requestReport(
         body: JSON.stringify({ model: coach.model, max_tokens: 4000, stream: true, system: SYSTEM[lang], messages: [{ role: 'user', content: user }] })
       })
     } else {
+      // Never send the key to a host that cannot pass it on.
+      if (STATIC_HOST && viaProxy(coach.provider)) throw new CoachError('proxy')
       const url = coach.provider === 'opencode' ? OPENCODE_PROXY : coach.provider === 'opencodeGo' ? OPENCODE_GO_PROXY : coach.baseUrl.replace(/\/+$/, '') + '/chat/completions'
       const headers: Record<string, string> = { 'content-type': 'application/json', authorization: 'Bearer ' + coach.apiKey }
       // Each report is one conversation for Go's routing and caching.
@@ -262,7 +270,7 @@ export async function requestReport(
       res = await fetch(url, { method: 'POST', signal, headers, body: chat })
     }
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e
+    if ((e as Error).name === 'AbortError' || e instanceof CoachError) throw e
     throw new CoachError('network')
   }
   const type = res.headers.get('content-type') ?? ''

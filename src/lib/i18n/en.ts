@@ -926,7 +926,7 @@ export const en: Dict = {
   'coach.report.error.balanceConsole': 'Your workspace has no credit balance in OpenCode Console. If you use the Go subscription, choose “OpenCode Go” in Settings.',
   'review.coachTitle': 'Tune your training with AI',
   'review.coachBody': 'It reads this game together with your profile and adjusts priorities, what no longer needs practice and the steps of the week.',
-  'review.coachOff': 'Turn it on in Settings with your OpenCode Go subscription or another provider.',
+  'review.coachOff': 'Turn it on in Settings with the provider you prefer.',
   'review.coachManual': 'In copy-and-paste mode, the data is copied from your profile.',
   'review.coachRun': 'Tune my plan with AI',
   'review.coachSetup': 'Set up the AI',

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asset } from '../asset'
   import { searchReach } from '../engine/reachSearch'
   import { Chess } from 'chess.js'
   import { onDestroy, onMount } from 'svelte'
@@ -238,7 +239,7 @@
             <span class="player-dot {color}" aria-hidden="true"></span>
             <span class="player-name">{name}<span class="tiny subtle player-detail">{detail}</span></span>
             <span class="taken" aria-label={t('match.captured', { n: taken.length })}>
-              {#each taken as p, i (p + i)}<img src="/pieces/classic/{color === 'w' ? 'b' : 'w'}{p.toUpperCase()}.svg" alt="" />{/each}
+              {#each taken as p, i (p + i)}<img src={asset(`pieces/classic/${color === 'w' ? 'b' : 'w'}${p.toUpperCase()}.svg`)} alt="" />{/each}
               {#if ahead > 0}<span class="tiny subtle num">+{ahead}</span>{/if}
             </span>
           </div>

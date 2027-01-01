@@ -59,7 +59,7 @@ export class StockfishEngine implements EvalProvider {
   /** Called when the worker crashes or stops responding after initialisation. */
   onCrash: ((err: Error) => void) | null = null
 
-  constructor(private readonly scriptUrl = '/engine/stockfish-19-lite-single.js') {}
+  constructor(private readonly scriptUrl: string) {}
 
   get alive(): boolean {
     return !this.dead && !!this.worker
