@@ -30,10 +30,10 @@
 
   const lang = $derived(app.learner.settings.lang)
   const side = $derived(game.learnerSide ?? 'w')
-  const key = $derived(keyMistakes(game))
+  const key = $derived(keyMistakes(game, 3, app.learner.placement?.rating))
   let skipped = $state(false)
   // Coming back to a game already reviewed starts at the first unanswered question (or the summary).
-  const initial = keyMistakes(untrack(() => game))
+  const initial = untrack(() => keyMistakes(game, 3, app.learner.placement?.rating))
   const firstOpen = initial.findIndex((e) => !(untrack(() => game.reflections) ?? []).some((r) => r.ply === e.ply))
   let step = $state(firstOpen < 0 ? initial.length : firstOpen)
   /** The current question was answered: show the engine's view before moving on. */

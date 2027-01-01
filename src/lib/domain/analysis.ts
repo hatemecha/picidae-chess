@@ -556,6 +556,11 @@ export async function analyzePgn(pgn: string, opts: AnalyzePgnOptions): Promise<
   return { game, errors, evals: points, movesSan: moves.map((m) => m.san) }
 }
 
+/** Difficulty given to an exercise made from a mistake. */
+export function exerciseRating(err: AnalyzedError): number {
+  return clamp(err.reach?.score ?? 1000 + Math.round(err.cpLoss / 4), 900, 2100)
+}
+
 export function errorToExercise(err: AnalyzedError, gameId: string, opts: { rating?: number } = {}): PersonalExercise {
   const side = err.side
   const solution = [err.bestUci]
@@ -567,7 +572,8 @@ export function errorToExercise(err: AnalyzedError, gameId: string, opts: { rati
   const comp = getCompetency(err.competenceId)
   const sideEs = side === 'w' ? 'blancas' : 'negras'
   const sideEn = side === 'w' ? 'White' : 'Black'
-  const rating = opts.rating ?? clamp(1000 + Math.round(err.cpLoss / 4), 900, 2100)
+  // Centipawns say how much a mistake costs, not how hard it was: they only stand in until the difficulty is measured.
+  const rating = opts.rating ?? exerciseRating(err)
   return {
     id: 'personal-' + gameId + '-' + err.ply,
     competencyId: err.competenceId,
@@ -593,7 +599,8 @@ export function errorToExercise(err: AnalyzedError, gameId: string, opts: { rati
       evalAfterWhite: err.evalAfter,
       centipawnLoss: err.cpLoss,
       classification: err.classification,
-      competenceId: err.competenceId
+      competenceId: err.competenceId,
+      ...(err.reach ? { reach: err.reach } : {})
     }
   }
 }

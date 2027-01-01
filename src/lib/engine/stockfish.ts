@@ -16,6 +16,8 @@ export interface EngineAnalysis {
 export interface AnalyzeRequest {
   depth?: number
   movetimeMs?: number
+  /** Forget earlier searches first, so the result depends only on this position. */
+  fresh?: boolean
   signal?: AbortSignal
   onInfo?: (partial: EngineAnalysis) => void
 }
@@ -204,6 +206,7 @@ export class StockfishEngine implements EvalProvider {
       if (req.signal?.aborted) throw abortError()
       // Full strength for analysis: a reduced Skill Level (guided play) would distort evaluations.
       if (this.lastSkill !== null) this.setSkill(20)
+      if (req.fresh) this.send('ucinewgame')
       const go = req.movetimeMs ? 'go movetime ' + req.movetimeMs : 'go depth ' + (req.depth ?? 12)
       const soft = req.movetimeMs ? req.movetimeMs * 4 + 15000 : 180000
       return this.search(fen, go, soft, req.signal, req.onInfo)

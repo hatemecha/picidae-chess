@@ -12,7 +12,7 @@
   import { applyUpdate } from './lib/update'
   import { applyTheme } from './lib/theme'
   import { untrack } from 'svelte'
-  import { sync } from './lib/sync.svelte'
+  import { measurePending, sync } from './lib/sync.svelte'
   import { maybeRefreshCoach } from './lib/coachRun.svelte'
 
   $effect(() => {
@@ -30,6 +30,13 @@
     void app.gamesVersion
     void app.learner.history.length
     untrack(() => maybeRefreshCoach())
+  })
+
+  // Measure how hard the learner's mistakes were while the engine is free (never during a game against it).
+  const engineFree = () => app.ready && !app.loadError && sync.phase === 'idle' && !['assessment', 'session'].includes(app.view)
+  $effect(() => {
+    void app.gamesVersion
+    if (engineFree()) untrack(() => void measurePending(engineFree))
   })
 
   const tabs: { id: View; key: string }[] = [

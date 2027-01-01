@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchReach } from '../engine/reachSearch'
   import { Chess } from 'chess.js'
   import { onDestroy, onMount } from 'svelte'
   import Board from '../components/Board.svelte'
@@ -165,6 +166,8 @@
         provider: lazyProvider(), depth: app.learner.settings.engineDepth, signal: controller.signal,
         onProgress: (d, n) => { done = d; total = n }
       })
+      // Measured before saving, so the questions of the review do not change under the learner.
+      for (const err of result.errors.filter((e) => e.side === draft.side)) err.reach = await searchReach(err, lazyProvider(), controller.signal)
       if (controller.signal.aborted) return
       const sourceId = String(draft.startedAt)
       result.game.moveSeconds = [...draft.seconds]

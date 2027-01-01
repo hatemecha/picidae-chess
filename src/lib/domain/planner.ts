@@ -9,6 +9,7 @@ import {
   type PriorityBreakdown
 } from './mastery'
 import { buildProfile, needWeights } from './profile'
+import { reachOf } from './reach'
 import { dueTime, isDue } from './spaced'
 import type {
   BlockType,
@@ -178,7 +179,7 @@ export function buildSessionPlan(
   const byId = new Map(pool.map((ex) => [ex.id, ex]))
   const lines = baseExercises.filter((e) => e.openingLine)
   baseExercises = baseExercises.filter((e) => !e.openingLine && !(e.competencyId.startsWith('rules.') && isAssumed(state, e.competencyId)))
-  const gameNeeds = options.gameNeeds ?? needWeights(buildProfile(state.games))
+  const gameNeeds = options.gameNeeds ?? needWeights(buildProfile(state.games, state.placement?.rating))
   const cardDue = (id: string) => {
     const card = state.cards[id]
     return !!card && isDue(card, now)
@@ -226,17 +227,21 @@ export function buildSessionPlan(
     repetitions.set(key, games)
   }
   const repeated = (ex: Exercise) => repetitions.get(ex.fen.split(' ', 4).join(' '))?.size ?? 0
+  const reachOfExercise = (p: LearnerState['personalExercises'][number]) => reachOf(p.origin, state.placement?.rating)
   const seenPositions = new Set<string>()
   const personalMax = clamp(Math.round(clamp(Math.floor(clampedMinutes / 6), 2, 6) * personalFactor), 1, 9)
   const personal = state.personalExercises
     .filter((p) => {
       const card = state.cards[p.id]
-      return !card || isDue(card, now)
+      // What probably only an engine sees is not worth starting; reviews already under way go on.
+      if (!card) return reachOfExercise(p) !== 'engine'
+      return isDue(card, now)
     })
     .sort((a, b) => {
       const na = gameNeeds.get(a.competencyId) ?? 0
       const nb = gameNeeds.get(b.competencyId) ?? 0
-      return repeated(b) - repeated(a) || nb - na || (b.origin?.centipawnLoss ?? 0) - (a.origin?.centipawnLoss ?? 0) || a.id.localeCompare(b.id)
+      const likely = Number(reachOfExercise(b) === 'likely') - Number(reachOfExercise(a) === 'likely')
+      return repeated(b) - repeated(a) || likely || nb - na || (b.origin?.centipawnLoss ?? 0) - (a.origin?.centipawnLoss ?? 0) || a.id.localeCompare(b.id)
     })
     // The same mistake repeated in several games is one exercise per session, not several identical ones in a row.
     .filter((ex) => {

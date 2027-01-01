@@ -1,6 +1,6 @@
 import { BASE_EXERCISES, BASE_EXERCISE_BY_ID, loadContent } from './content'
 import { loadRawState, saveRawState, clearStoredState } from './db'
-import { createPersonalExercises, type AnalyzedGame } from './domain/analysis'
+import { createPersonalExercises, exerciseRating, type AnalyzedGame } from './domain/analysis'
 import { adaptApplication, scheduleRetry } from './domain/coaching'
 import { expectedDurationSec, buildSessionPlan, flattenPlan } from './domain/planner'
 import {
@@ -21,6 +21,7 @@ import { elapsedDaysSince, gradeForAttempt, reviewStoredCard } from './domain/sp
 import { summarizeSession, type SessionSummary } from './domain/summary'
 import { Chess } from 'chess.js'
 import type {
+  ReachMeasure,
   AttemptRecord,
   CompetencyState,
   DiagnosticRecord,
@@ -155,7 +156,7 @@ export function getProfile(): PlayerProfile {
   const version = app.gamesVersion
   const count = app.learner.games.length
   if (profileCache && profileCache.version === version && profileCache.count === count) return profileCache.profile
-  const profile = buildProfile(app.learner.games)
+  const profile = buildProfile(app.learner.games, app.learner.placement?.rating)
   profileCache = { version, count, profile }
   return profile
 }
@@ -617,6 +618,22 @@ export function storeAnalyzedGame(analyzed: AnalyzedGame, learnerSide?: 'w' | 'b
   refreshPlacement(at)
   persistSoon()
   return { personalExercisesAdded: exercises.length, replaced: !!existing }
+}
+
+/** Stores how hard each mistake was to avoid (measured in the background) and updates its exercise. */
+export function storeReach(gameId: string, measures: Map<number, ReachMeasure>): void {
+  const game = app.learner.games.find((g) => g.id === gameId)
+  for (const err of game?.errors ?? []) {
+    const reach = measures.get(err.ply)
+    if (!reach) continue
+    err.reach = reach
+    const ex = app.learner.personalExercises.find((p) => p.id === 'personal-' + gameId + '-' + err.ply)
+    if (!ex) continue
+    ex.origin.reach = reach
+    ex.rating = exerciseRating(err)
+  }
+  gamesChanged()
+  persistSoon()
 }
 
 /** Adds games without analysing them. Returns how many were new. */

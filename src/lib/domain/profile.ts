@@ -1,6 +1,7 @@
 import { COMPETENCIES, prerequisiteClosure } from './competencies'
 import { chesscomToLichess } from './games'
 import { round } from './mastery'
+import { reachWeight } from './reach'
 import type { AnalyzedError, GamePhase, GameRecord, LearnerState, Placement } from './types'
 
 /**
@@ -342,8 +343,11 @@ export function recencyWeights(chrono: GameRecord[], stageStart?: number): Map<s
   return weights
 }
 
-/** Builds the learner profile from imported games. Pure and deterministic. */
-export function buildProfile(games: GameRecord[]): PlayerProfile {
+/**
+ * Builds the learner profile from imported games. Pure and deterministic. `level` is the placement rating:
+ * mistakes that probably only an engine avoids at that level hardly count as needs.
+ */
+export function buildProfile(games: GameRecord[], level?: number): PlayerProfile {
   // Training games may end on demand. Keep them out of real-game outcomes and trends.
   games = games.filter((g) => g.source !== 'assessment')
   const analyzed = games.filter((g) => g.analyzedAt && g.learnerSide).sort((a, b) => gameAt(a) - gameAt(b) || a.id.localeCompare(b.id))
@@ -413,7 +417,7 @@ export function buildProfile(games: GameRecord[]): PlayerProfile {
       if (e.classification === 'blunder' || e.missedWin) gameSevere++
       const w = SEVERITY_WEIGHT[e.classification] + (e.missedWin ? 1 : 0)
       profile.phase[e.phase] += w * gw
-      bump(e.competenceId, e.competenceConfidence === 'low' ? w * 0.5 : w, g.id, gw, e.ply)
+      bump(e.competenceId, (e.competenceConfidence === 'low' ? w * 0.5 : w) * reachWeight(e, level), g.id, gw, e.ply)
       const serious = e.classification !== 'inaccuracy'
       if (serious && e.clockLeftSec !== undefined) {
         if (isCurrent) profile.time.seriousErrorsWithClock++
@@ -574,5 +578,5 @@ export function needWeights(p: PlayerProfile): Map<string, number> {
 }
 
 export function profileFromState(state: LearnerState): PlayerProfile {
-  return buildProfile(state.games)
+  return buildProfile(state.games, state.placement?.rating)
 }

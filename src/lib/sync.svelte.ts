@@ -1,8 +1,9 @@
 import { analyzePgn, createEngineCache } from './domain/analysis'
 import { chesscomGamesToRecords, isValidUsername, parseLichessNdjson } from './domain/games'
-import type { GameRecord } from './domain/types'
+import type { AnalyzedError, GameRecord, ReachMeasure } from './domain/types'
 import { lazyProvider } from './engine/client'
-import { app, addGames, persistNow, persistSoon, storeAnalyzedGame } from './state.svelte'
+import { searchReach } from './engine/reachSearch'
+import { app, addGames, persistNow, persistSoon, storeAnalyzedGame, storeReach } from './state.svelte'
 
 export type AccountKind = 'lichess' | 'chesscom'
 
@@ -217,6 +218,45 @@ export async function analyzePending(): Promise<void> {
     sync.phase = 'idle'
     sync.currentLabel = ''
     await persistNow()
+  }
+}
+
+/** The learner's mistakes of a game whose difficulty is still unknown. */
+function unmeasured(g: GameRecord): AnalyzedError[] {
+  return (g.analyzedAt && g.learnerSide ? g.errors ?? [] : []).filter((e) => e.side === g.learnerSide && !e.reach)
+}
+
+let measuring = false
+
+/**
+ * Quiet pass after the analysis, newest games first: measures how hard each mistake was to avoid.
+ * It waits whenever `mayRun` says so (a game against the engine, another analysis) and is called again later.
+ */
+export async function measurePending(mayRun: () => boolean): Promise<void> {
+  if (measuring) return
+  measuring = true
+  const provider = lazyProvider()
+  const skip = new Set<string>()
+  try {
+    while (mayRun()) {
+      const game = app.learner.games
+        .filter((g) => !skip.has(g.id) && unmeasured(g).length > 0)
+        .sort((a, b) => (b.playedAt ?? b.importedAt) - (a.playedAt ?? a.importedAt))[0]
+      if (!game) break
+      skip.add(game.id)
+      const analyzedAt = game.analyzedAt
+      const measures = new Map<number, ReachMeasure>()
+      for (const err of unmeasured(game)) {
+        if (!mayRun()) break
+        measures.set(err.ply, await searchReach(err, provider))
+      }
+      // Analysed again or deleted meanwhile: these measures belong to other mistakes.
+      if (measures.size && app.learner.games.some((g) => g.id === game.id && g.analyzedAt === analyzedAt)) storeReach(game.id, measures)
+    }
+  } catch {
+    // Without an engine the mistakes simply stay without a label.
+  } finally {
+    measuring = false
   }
 }
 

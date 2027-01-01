@@ -80,6 +80,7 @@ export interface PersonalExercise extends Exercise {
     centipawnLoss: number
     classification: ErrorClass
     competenceId: string
+    reach?: ReachMeasure
   }
 }
 
@@ -303,7 +304,17 @@ export interface GameRecord {
 /** Why the learner thinks a key move went wrong (answered after an assessment game). */
 export type GameReflection = 'overlook' | 'rush' | 'miscalc' | 'noplan' | 'greed'
 
+/** What the fixed-depth search says about one mistake (see reach.ts). Empty when it was not conclusive. */
+export interface ReachMeasure {
+  /** Difficulty of finding the best move, on a scale fitted to puzzle ratings. Never shown. */
+  score?: number
+  /** The opponent punishes the move at once: mate in one, or a piece for nothing. */
+  punished?: 'mate' | 'piece'
+}
+
 export interface AnalyzedError {
+  /** Missing until the background pass measures it. */
+  reach?: ReachMeasure
   ply: number
   moveNumber: number
   side: 'w' | 'b'

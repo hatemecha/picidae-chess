@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js'
+import { reachOf } from './reach'
 import type { AnalyzedError, GameRecord, GameReflection } from './types'
 
 /**
@@ -459,11 +460,14 @@ export function gameNotes(game: GameRecord): GameNote[] {
 }
 
 /** The learner's key mistakes in a game, for the questions after an assessment game (at most three, in game order). */
-export function keyMistakes(game: GameRecord, max = 3): AnalyzedError[] {
+export function keyMistakes(game: GameRecord, max = 3, level?: number): AnalyzedError[] {
   const side = game.learnerSide
+  // A question already answered stays; then what was within reach before what only an engine sees.
+  const answered = new Set((game.reflections ?? []).map((r) => r.ply))
+  const rank = (e: AnalyzedError) => (answered.has(e.ply) ? 0 : reachOf(e, level) === 'engine' ? 2 : 1)
   return (game.errors ?? [])
     .filter((e) => e.side === side && e.classification !== 'inaccuracy')
-    .sort((a, b) => b.cpLoss - a.cpLoss || a.ply - b.ply)
+    .sort((a, b) => rank(a) - rank(b) || b.cpLoss - a.cpLoss || a.ply - b.ply)
     .slice(0, max)
     .sort((a, b) => a.ply - b.ply)
 }

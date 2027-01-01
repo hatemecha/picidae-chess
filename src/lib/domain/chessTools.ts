@@ -241,6 +241,8 @@ export interface SimpleRefutation {
   san?: string
   target?: string
   attacker?: string
+  /** Net points won by the capture, counting one recapture. */
+  gain?: number
 }
 
 /**
@@ -263,7 +265,7 @@ export function findSimpleRefutation(fen: string): SimpleRefutation {
       best = { uci: moveToUci(m), san: m.san, gain: net, target: m.to, attacker: m.from }
     }
   }
-  if (best) return { kind: 'capture', uci: best.uci, san: best.san, target: best.target, attacker: best.attacker }
+  if (best) return { kind: 'capture', uci: best.uci, san: best.san, target: best.target, attacker: best.attacker, gain: best.gain }
   return { kind: 'none' }
 }
 
