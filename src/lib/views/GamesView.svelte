@@ -1,90 +1,37 @@
+<script module lang="ts">
+  // Kept while the app is open, so coming back from a game shows the same part of the list.
+  const list = $state({ limit: 20 })
+</script>
+
 <script lang="ts">
-  import { Chess } from 'chess.js'
-  import { moveToUci } from '../domain/chessTools'
   import { pieceSrc } from '../pieces'
-  import Board from '../components/Board.svelte'
-  import EvalGraph from '../components/EvalGraph.svelte'
   import AccountLink from '../components/AccountLink.svelte'
   import SyncStatus from '../components/SyncStatus.svelte'
-  import { app, addGames, beginReviewSession, deleteGame, persistSoon, setGameSide, setView, storeAnalyzedGame, updateSettings } from '../state.svelte'
+  import { app, addGames, openGame, persistSoon, setView } from '../state.svelte'
   import { analyzePending, sync, syncNow, unlinkAccount, type AccountKind } from '../sync.svelte'
-  import { t, pick, tn, formatNumber } from '../i18n/index.svelte'
-  import { analyzePgn, createEngineCache } from '../domain/analysis'
+  import { t, tn } from '../i18n/index.svelte'
   import { gameFromPgn, splitPgnGames } from '../domain/games'
   import type { AnalyzedError, GameRecord } from '../domain/types'
-  import { lazyProvider } from '../engine/client'
-  import { compTitle } from '../profileText'
-  import MoveText from '../components/MoveText.svelte'
-  import { describeConsequence } from '../domain/feedback'
-  import { figurineRest, lineRefs, moveNumberLabel, moveRef, moveWords, pushRef, TONE_ARROW, type MoveRef } from '../domain/moves'
+  import { figurineRest, moveRef, moveWords } from '../domain/moves'
   import { relativeTime, shortDate } from '../time'
 
   let pgnText = $state('')
   let side = $state<'w' | 'b'>('w')
   let notice = $state<{ kind: 'ok' | 'error'; text: string } | null>(null)
-  let expandedGame = $state<string | null>(null)
-  let selected = $state<Record<string, number>>({})
-  let confirmDelete = $state<string | null>(null)
-  let reanalyzing = $state<string | null>(null)
-  let limit = $state(20)
-  let controller: AbortController | null = null
-  const cache = createEngineCache()
-
-  $effect(() => {
-    const focus = app.gameFocus
-    if (!focus) return
-    app.gameFocus = null
-    const index = games.findIndex((g) => g.id === focus.gameId)
-    if (index < 0) return
-    if (index >= limit) limit = index + 1
-    expandedGame = focus.gameId
-    selected = { ...selected, [focus.gameId]: focus.ply }
-    queueMicrotask(() => document.getElementById('game-' + focus.gameId)?.scrollIntoView({ block: 'start' }))
-  })
 
   const accounts = $derived(app.learner.settings.accounts)
   const games = $derived([...app.learner.games].sort((a, b) => (b.playedAt ?? b.importedAt) - (a.playedAt ?? a.importedAt)))
   const pendingSide = $derived(app.learner.games.filter((g) => !g.learnerSide).length)
   const pendingAnalysis = $derived(app.learner.games.filter((g) => !g.analyzedAt && g.learnerSide).length)
-  const busy = $derived(sync.phase !== 'idle' || reanalyzing !== null)
+  const busy = $derived(sync.phase !== 'idle')
   const rows = $derived(
-    games.slice(0, limit).map((game) => ({
+    games.slice(0, list.limit).map((game) => ({
       game,
       res: resultLabel(game),
       c: counts(game),
-      w: worst(game),
-      errs: learnerErrors(game),
-      err: selectedError(game),
-      review: expandedGame === game.id && selectedError(game) ? reviewText(selectedError(game)!) : null
+      w: worst(game)
     }))
   )
-
-  // Moves named in the review are chips: hover or focus shows them on the board, click keeps them.
-  let hoverMove = $state<MoveRef | null>(null)
-  let pinnedMove = $state<MoveRef | null>(null)
-  const shownMove = $derived(hoverMove ?? pinnedMove)
-
-  function reviewText(err: AnalyzedError): { lines: string[]; moves: MoveRef[]; line: MoveRef[] } {
-    const moves: MoveRef[] = []
-    const lines: string[] = []
-    const consequence = describeConsequence(err.fenBefore, err.playedUci, err.themeHints, moves)
-    if (consequence) lines.push(pick(consequence))
-    else {
-      const played = moveRef(err.fenBefore, err.playedUci, 'mine')
-      if (played) lines.push(t('games.error.playedMove', { move: pushRef(moves, played) }))
-    }
-    const best = moveRef(err.fenBefore, err.bestUci, 'best')
-    if (best) lines.push(t('games.error.bestMove', { move: pushRef(moves, best) }))
-    return { lines, moves, line: lineRefs(err.fenBefore, err.pv, err.side) }
-  }
-
-  function pinMove(m: MoveRef) {
-    pinnedMove = pinnedMove && pinnedMove.uci === m.uci && pinnedMove.fenBefore === m.fenBefore ? null : m
-  }
-  function clearPreview() {
-    hoverMove = null
-    pinnedMove = null
-  }
 
   function learnerErrors(game: GameRecord): AnalyzedError[] {
     const all = game.errors ?? []
@@ -126,37 +73,6 @@
     return 'count subtle'
   }
 
-  const currentGame = $derived(games.find((g) => g.id === expandedGame))
-  const history = $derived.by(() => {
-    const c = new Chess()
-    if (currentGame?.analyzedAt) {
-      try { c.loadPgn(currentGame.pgn) } catch { return [] }
-    }
-    return c.history({ verbose: true })
-  })
-  const ply = $derived(currentGame ? selected[currentGame.id] ?? (currentGame.learnerSide === 'b' ? 1 : 0) : 0)
-  const turn = $derived(history[ply])
-  const played = $derived(turn ? moveRef(turn.before, moveToUci(turn), 'mine') : null)
-  const best = $derived(turn && currentGame?.bestMoves?.[ply] ? moveRef(turn.before, currentGame.bestMoves[ply]!, 'best') : null)
-  const seconds = $derived.by(() => {
-    const g = currentGame
-    if (!g) return
-    if (g.moveSeconds) return g.moveSeconds[Math.floor(ply / 2)]
-    const prev = ply >= 2 ? g.clockSeries?.[ply - 2] : g.clockInitialSec
-    const left = g.clockSeries?.[ply]
-    if (prev !== undefined && left !== undefined) return Math.max(0, prev - left + (ply >= 2 ? g.clockIncrementSec ?? 0 : 0))
-  })
-  function browse(game: GameRecord, index: number) {
-    clearPreview()
-    selected = { ...selected, [game.id]: index }
-  }
-  function toggle(game: GameRecord) {
-    clearPreview()
-    expandedGame = expandedGame === game.id ? null : game.id
-    const errs = learnerErrors(game)
-    if (expandedGame && selected[game.id] === undefined) browse(game, errs[0]?.ply ?? (game.learnerSide === 'b' ? 1 : 0))
-  }
-
   /** The learner's costliest mistake in a game, for the list row. */
   function worst(game: GameRecord): { moveNumber: number; side: 'w' | 'b'; piece: string; rest: string; words: string } | null {
     const errs = learnerErrors(game).filter((e) => e.classification !== 'inaccuracy')
@@ -165,34 +81,6 @@
     const m = moveRef(e.fenBefore, e.playedUci, 'mine')
     if (!m) return null
     return { moveNumber: e.moveNumber, side: m.color, piece: m.piece.toUpperCase(), rest: figurineRest(m), words: moveWords(m, app.learner.settings.lang) }
-  }
-
-  function selectedError(game: GameRecord): AnalyzedError | undefined {
-    const ply = selected[game.id]
-    return learnerErrors(game).find((e) => e.ply === ply)
-  }
-
-  function step(game: GameRecord, dir: 1 | -1) {
-    clearPreview()
-    const errs = learnerErrors(game)
-    if (errs.length === 0) return
-    const idx = errs.findIndex((e) => e.ply === selected[game.id])
-    const next = errs[Math.max(0, Math.min(errs.length - 1, (idx < 0 ? 0 : idx) + dir))]!
-    selected = { ...selected, [game.id]: next.ply }
-  }
-
-  function selectPly(game: GameRecord, ply: number) {
-    clearPreview()
-    const first = game.learnerSide === 'b' ? 1 : 0
-    const own = Math.max(first, ply - (ply % 2 === first ? 0 : 1))
-    if (history[own]) browse(game, own)
-  }
-
-  function arrowsFor(err: AnalyzedError) {
-    return [
-      { from: err.playedUci.slice(0, 2), to: err.playedUci.slice(2, 4), color: 'red' as const },
-      { from: err.bestUci.slice(0, 2), to: err.bestUci.slice(2, 4), color: 'green' as const }
-    ]
   }
 
   async function importPgn(analyze: boolean) {
@@ -213,40 +101,6 @@
     if (analyze && added > 0) await analyzePending()
   }
 
-  async function reanalyze(game: GameRecord) {
-    if (busy) return
-    notice = null
-    reanalyzing = game.id
-    controller = new AbortController()
-    try {
-      const analyzed = await analyzePgn(game.pgn, {
-        provider: lazyProvider(),
-        depth: app.learner.settings.engineDepth,
-        ...(game.learnerSide ? { learnerSide: game.learnerSide } : {}),
-        source: game.source,
-        ...(game.sourceId ? { sourceId: game.sourceId } : {}),
-        ...(game.url ? { url: game.url } : {}),
-        ...(game.clockSeries ? { clockSeries: game.clockSeries } : {}),
-        ...(game.clockInitialSec !== undefined ? { clockInitialSec: game.clockInitialSec } : {}),
-        ...(game.clockIncrementSec !== undefined ? { clockIncrementSec: game.clockIncrementSec } : {}),
-        cache,
-        signal: controller.signal
-      })
-      storeAnalyzedGame(analyzed, game.learnerSide)
-      notice = { kind: 'ok', text: t('games.reanalyzed') }
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') notice = { kind: 'ok', text: t('games.cancelled') }
-      else notice = { kind: 'error', text: t('games.analyzeError') + ' ' + String((e as Error).message ?? e) }
-    } finally {
-      reanalyzing = null
-      controller = null
-    }
-  }
-
-  function chooseSide(game: GameRecord, s: 'w' | 'b') {
-    setGameSide(game.id, s)
-  }
-
   const linked = $derived(!!(accounts.lichess || accounts.chesscom))
   let lastUnlinked = $state<{ kind: AccountKind; user: string; label: string } | null>(null)
   function unlink(kind: AccountKind) {
@@ -261,15 +115,6 @@
     lastUnlinked = null
   }
 
-  function removeGame(id: string) {
-    deleteGame(id)
-    confirmDelete = null
-    if (expandedGame === id) expandedGame = null
-  }
-  function createdLabel(gameId: string): string {
-    const count = app.learner.personalExercises.filter((p) => p.origin?.gameId === gameId).length
-    return count === 1 ? t('games.exercisesCreatedOne') : t('games.exercisesCreated', { count })
-  }
 </script>
 
 <div class="page-head">
@@ -288,12 +133,6 @@
 
   <section class="stack">
     <SyncStatus />
-    {#if reanalyzing}
-      <div class="banner small row-between" role="status">
-        <span>{t('games.reanalyzing')}</span>
-        <button class="btn btn-sm" type="button" onclick={() => controller?.abort()}>{t('games.cancel')}</button>
-      </div>
-    {/if}
     <div class="row-between">
       <h2 class="card-title" style="margin: 0;">{t('games.listTitle')} <span class="subtle num">({games.length})</span></h2>
       {#if pendingAnalysis > 0 && sync.phase === 'idle'}
@@ -309,9 +148,9 @@
       </div>
     {:else}
       <ul class="game-list">
-        {#each rows as { game, res, c, w, errs, err, review } (game.id)}
-          <li class="game {expandedGame === game.id ? 'open' : ''}" id={'game-' + game.id}>
-            <button class="game-row" type="button" aria-expanded={expandedGame === game.id} onclick={() => toggle(game)}>
+        {#each rows as { game, res, c, w } (game.id)}
+          <li class="game">
+            <button class="game-row" id={'game-' + game.id} type="button" onclick={() => openGame(game.id)}>
               <span class={res.cls}>{res.text}</span>
               <span class="game-main">
                 <span class="game-opp">
@@ -339,152 +178,11 @@
                 {/if}
               </span>
             </button>
-
-            {#if expandedGame === game.id}
-              <div class="review">
-                {#if !game.learnerSide}
-                  <div class="row">
-                    <span class="small">{t('games.sideLabel')}</span>
-                    <button class="btn btn-sm" type="button" onclick={() => chooseSide(game, 'w')}>{t('games.sideWhite')}</button>
-                    <button class="btn btn-sm" type="button" onclick={() => chooseSide(game, 'b')}>{t('games.sideBlack')}</button>
-                  </div>
-                {/if}
-                {#if game.analyzedAt}
-                  {#if game.evalSeries && game.evalSeries.length > 1}
-                    <EvalGraph
-                      series={game.evalSeries}
-                      side={game.learnerSide ?? 'w'}
-                      markers={errs.map((e) => ({ ply: e.ply, kind: e.classification }))}
-                      selectedPly={ply}
-                      onSelect={(ply) => selectPly(game, ply)}
-                    />
-                  {/if}
-                  {#if game.learnerSide && turn && played}
-                    <div class="row-between">
-                      <div class="row">
-                        <button class="btn btn-sm" aria-label={t('match.prev')} disabled={ply < 2} onclick={() => browse(game, ply - 2)}>‹</button>
-                        <strong class="num">{t('match.move', { n: Math.floor(ply / 2) + 1 })} / {game.learnerMoves}</strong>
-                        <button class="btn btn-sm" aria-label={t('match.next')} disabled={ply + 2 >= history.length} onclick={() => browse(game, ply + 2)}>›</button>
-                      </div>
-                      {#if seconds !== undefined}<span class="num small">{t('match.time', { n: formatNumber(seconds, 1) })}</span>{/if}
-                    </div>
-                    {#if game.evalSeries?.[ply + 1] !== undefined}
-                      {const sign = $derived(game.learnerSide === 'w' ? 1 : -1)}
-                      <p class="small subtle num">{t('match.score')} · {formatNumber(game.evalSeries[ply]! * sign / 100, 2)} → {formatNumber(game.evalSeries[ply + 1]! * sign / 100, 2)}</p>
-                    {/if}
-                  {/if}
-                  {#if !err && played && turn && game.learnerSide}
-                    <div class="review-grid">
-                      <div class="review-board">
-                        <Board fen={turn.before} orientation={game.learnerSide} interactive={false} disabled
-                          lastMove={turn} arrows={best && best.uci !== played.uci ? [{ from: best.uci.slice(0, 2), to: best.uci.slice(2, 4), color: 'green' }] : []}
-                          showCoordinates={app.learner.settings.showCoordinates} />
-                      </div>
-                      <div class="stack-sm" aria-live="polite">
-                        <p>{t('match.played')} · {moveWords(played, app.learner.settings.lang)}</p>
-                        <p class="small subtle">{t(best?.uci === played.uci ? 'match.same' : 'match.noFlag')}</p>
-                        {#if best && best.uci !== played.uci}
-                          <p>{t('match.best')} · {moveWords(best, app.learner.settings.lang)}</p>
-                        {/if}
-                        {#if errs.length}<button class="btn btn-sm" onclick={() => browse(game, errs[0]!.ply)}>{t('games.nextError')}</button>{/if}
-                      </div>
-                    </div>
-                  {:else if errs.length === 0}
-                    <p class="small subtle">{t('games.noErrors')}</p>
-                  {:else if err}
-                    <div class="review-grid">
-                      <div class="review-board">
-                        <div class={['board-frame', { previewing: !!shownMove }]}>
-                          <Board
-                            fen={shownMove ? shownMove.fenBefore : err.fenBefore}
-                            orientation={game.learnerSide ?? 'w'}
-                            interactive={false}
-                            disabled
-                            arrows={shownMove ? [{ from: shownMove.uci.slice(0, 2), to: shownMove.uci.slice(2, 4), color: TONE_ARROW[shownMove.tone] }] : arrowsFor(err)}
-                            showCoordinates={app.learner.settings.showCoordinates}
-                          />
-                        </div>
-                        <p class="tiny preview-line" role="status">
-                          {#if shownMove}
-                            <strong>{t('session.preview.label')}</strong> {moveWords(shownMove, app.learner.settings.lang)}
-                            {#if pinnedMove}<button class="btn btn-sm" type="button" onclick={clearPreview}>{t('session.preview.back')}</button>{/if}
-                          {:else}
-                            <span class="subtle">{t('games.error.legend')}</span>
-                          {/if}
-                        </p>
-                      </div>
-                      <div class="review-side stack-sm">
-                        <div class="row-between">
-                          <p class="small">
-                            <span class={errorTag(err.classification)}>{t('games.classification.' + err.classification)}</span>{#if err.missedWin}<span class="subtle"> · {t('games.error.missedWin')}</span>{/if}{#if err.timeTrouble}<span class="subtle"> · {t('games.error.timeTrouble')}</span>{/if}
-                          </p>
-                          <span class="row" style="gap: 4px;">
-                            <button class="btn btn-sm" type="button" aria-label={t('games.prevError')} onclick={() => step(game, -1)}><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg></button>
-                            <span class="tiny subtle num">{errs.findIndex((e) => e.ply === err.ply) + 1}/{errs.length}</span>
-                            <button class="btn btn-sm" type="button" aria-label={t('games.nextError')} onclick={() => step(game, 1)}><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" /></svg></button>
-                          </span>
-                        </div>
-                        <p class="small subtle">{t('games.error.move', { n: err.moveNumber, side: err.side === 'w' ? t('common.white') : t('common.black') })}</p>
-                        {#if review}
-                          {#each review.lines as line, i (i)}
-                            <p class="review-line"><MoveText text={line} moves={review.moves} onPreview={(m) => (hoverMove = m)} onPin={pinMove} pinned={pinnedMove} /></p>
-                          {/each}
-                        {/if}
-                        {#if err.clockLeftSec !== undefined}
-                          <p class="tiny subtle">
-                            {t('games.error.clock', { left: clock(err.clockLeftSec) })}
-                          </p>
-                        {/if}
-                        {#if review && review.line.length > 1}
-                          <div class="engine-line">
-                            <p class="small subtle">{t('games.error.pv')}</p>
-                            <p class="line-moves">
-                              {#each review.line as m, i (i)}
-                                <span class="ply">{#if m.color === 'w' || i === 0}<span class="ply-num num">{moveNumberLabel(m)}</span>{/if}<MoveText text={'{m0}'} moves={[m]} onPreview={(x) => (hoverMove = x)} onPin={pinMove} pinned={pinnedMove} /></span>
-                              {/each}
-                            </p>
-                          </div>
-                        {/if}
-                        <p class="tiny subtle">
-                          {t('games.error.concept')}: <strong>{compTitle(err.competenceId)}</strong>
-                          {#if err.competenceConfidence === 'low'} · {t('games.error.confidenceLow')}{/if}
-                        </p>
-                      </div>
-                    </div>
-                  {/if}
-                  <p class="tiny subtle">
-                    {t('games.analyzedWith', { source: t('games.analysisSource.' + (game.analysisSource ?? 'local')), depth: game.analysisDepth ?? '?' })}
-                    · {createdLabel(game.id)}
-                  </p>
-                {:else if game.learnerSide}
-                  <p class="small subtle">{t('games.waitingAnalysis')}</p>
-                {/if}
-                <div class="row review-actions">
-                  {#if game.analyzedAt && errs.length && !app.learner.activeSession}
-                    <button class="btn btn-primary" onclick={() => beginReviewSession(errs.map((e) => 'personal-' + game.id + '-' + e.ply))}>{t('match.drill')}</button>
-                  {:else if game.source === 'assessment'}
-                    <button class="btn btn-primary" onclick={() => setView('train')}>{t('diagnosis.goTrain')}</button>
-                  {/if}
-                  {#if game.url}
-                    <a class="btn btn-ghost btn-sm" href={game.url} target="_blank" rel="noopener noreferrer">{t('games.openSource')}</a>
-                  {/if}
-                  <button class="btn btn-ghost btn-sm" type="button" onclick={() => reanalyze(game)} disabled={busy || !game.learnerSide}>
-                    {game.analyzedAt ? t('games.reanalyze', { depth: app.learner.settings.engineDepth }) : t('games.analyzeExisting')}
-                  </button>
-                  {#if confirmDelete === game.id}
-                    <button class="btn btn-danger btn-sm" type="button" onclick={() => removeGame(game.id)}>{t('common.confirm')}</button>
-                    <button class="btn btn-ghost btn-sm" type="button" onclick={() => (confirmDelete = null)}>{t('common.cancel')}</button>
-                  {:else}
-                    <button class="btn btn-ghost btn-sm" type="button" onclick={() => (confirmDelete = game.id)}>{t('games.deleteGame')}</button>
-                  {/if}
-                </div>
-              </div>
-            {/if}
           </li>
         {/each}
       </ul>
-      {#if games.length > limit}
-        <button class="btn" type="button" onclick={() => (limit += 20)}>{t('games.showMore', { count: games.length - limit })}</button>
+      {#if games.length > list.limit}
+        <button class="btn" type="button" onclick={() => (list.limit += 20)}>{t('games.showMore', { count: games.length - list.limit })}</button>
       {/if}
     {/if}
   </section>
@@ -596,8 +294,7 @@
     padding: 11px 14px;
     text-align: left;
   }
-  .game-row:hover,
-  .game.open .game-row {
+  .game-row:hover {
     background: var(--surface-2);
   }
   .game-main {
@@ -667,70 +364,6 @@
     border-radius: var(--radius-xs);
     background: var(--board-light);
   }
-  .review {
-    padding: 14px;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .review-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
-  }
-  /* Quiet buttons start on the text edge, not 10px inside it. */
-  .review-actions {
-    margin-left: -10px;
-    gap: 2px 6px;
-  }
-  .review-line {
-    line-height: 1.7;
-  }
-  .board-frame {
-    border-radius: var(--radius-sm);
-    outline: 3px solid transparent;
-    outline-offset: 3px;
-  }
-  .board-frame.previewing {
-    outline-color: var(--info);
-  }
-  .preview-line {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 4px 10px;
-    min-height: 32px;
-    margin-top: 8px;
-    text-align: center;
-  }
-  .preview-line strong {
-    color: var(--info);
-  }
-  .line-moves {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 10px;
-    margin-top: 4px;
-  }
-  .ply {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-  }
-  .ply-num {
-    color: var(--muted);
-    font-size: var(--text-label);
-  }
-  .played {
-    color: var(--danger);
-    font-weight: 600;
-  }
-  .best {
-    color: var(--accent);
-  }
   .link-another {
     margin: 14px 0 8px;
   }
@@ -745,9 +378,6 @@
     }
   }
   @media (max-width: 640px) {
-    .review-grid {
-      grid-template-columns: 1fr;
-    }
     .game-row {
       grid-template-columns: 58px minmax(0, 1fr);
     }

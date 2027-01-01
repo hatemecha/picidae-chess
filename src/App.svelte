@@ -5,6 +5,7 @@
   import SessionView from './lib/views/SessionView.svelte'
   import ProgressView from './lib/views/ProgressView.svelte'
   import GamesView from './lib/views/GamesView.svelte'
+  import GameReview from './lib/views/GameReview.svelte'
   import SettingsView from './lib/views/SettingsView.svelte'
   import AssessmentView from './lib/views/AssessmentView.svelte'
   import DiagnosisView from './lib/views/DiagnosisView.svelte'
@@ -46,7 +47,7 @@
     { id: 'settings', key: 'nav.settings' }
   ]
 
-  const viewTitle: Record<View, string> = {"train":"nav.train","session":"session.pageTitle","diagnosis":"diagnosis.title","assessment":"match.title","progress":"nav.progress","games":"nav.games","settings":"nav.settings"} as Record<View, string>
+  const viewTitle: Record<View, string> = {"train":"nav.train","session":"session.pageTitle","diagnosis":"diagnosis.title","assessment":"match.title","progress":"nav.progress","games":"nav.games","review":"review.pageTitle","settings":"nav.settings"} as Record<View, string>
   let firstView = true
   // Announce the screen change: update the title and move the focus to the new heading.
   $effect(() => {
@@ -135,7 +136,7 @@
         {#each tabs as tab (tab.id)}
           <button
             type="button"
-            class={app.view === tab.id || (tab.id === 'train' && (app.view === 'session' || app.view === 'assessment' || app.view === 'diagnosis')) ? 'active' : ''}
+            class={app.view === tab.id || (tab.id === 'train' && (app.view === 'session' || app.view === 'assessment' || app.view === 'diagnosis')) || (tab.id === 'games' && app.view === 'review') ? 'active' : ''}
             aria-current={app.view === tab.id ? 'page' : undefined}
             onclick={() => nav(tab.id)}
           >
@@ -188,6 +189,8 @@
         <ProgressView />
       {:else if app.view === 'games'}
         <GamesView />
+      {:else if app.view === 'review'}
+        <GameReview />
       {:else if app.view === 'settings'}
         <SettingsView />
       {/if}

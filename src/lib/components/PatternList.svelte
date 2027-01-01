@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, beginReviewSession, getPatterns, patternExercises } from '../state.svelte'
+  import { app, beginReviewSession, getPatterns, openPattern, patternExercises } from '../state.svelte'
   import { t, tn } from '../i18n/index.svelte'
   import type { Pattern } from '../domain/patterns'
   import Board from './Board.svelte'
@@ -33,8 +33,9 @@
       <p class="small subtle">{t(p.id === 'repeatedMove' ? 'pattern.seenSame' : 'pattern.seen', { cases: p.cases.length, games: p.games })}</p>
       <p class="small">{t('pattern.' + p.id + '.tip')}</p>
       <div class="row">
+        <button class="btn btn-sm" type="button" id={'pattern-' + p.key} onclick={() => openPattern(p)}>{tn('pattern.see', p.cases.length)}</button>
         {#if ids.length && !app.learner.activeSession}
-          <button class="btn btn-sm" type="button" onclick={() => beginReviewSession(ids, Date.now(), 'reason.pattern')}>{tn('pattern.train', ids.length)}</button>
+          <button class="btn btn-ghost btn-sm" type="button" onclick={() => beginReviewSession(ids, Date.now(), 'reason.pattern')}>{tn(ids.length === p.cases.length ? 'pattern.trainAll' : 'pattern.train', ids.length)}</button>
         {/if}
       </div>
     </div>

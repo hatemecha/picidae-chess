@@ -182,7 +182,7 @@
         <button class="btn btn-primary" type="button" data-focus-fallback onclick={() => beginReviewSession(exerciseIds)}>{t('review.drill', { n: exerciseIds.length })}</button>
       {/if}
       <button class={['btn', { 'btn-primary': !exerciseIds.length }]} type="button" onclick={onNewGame}>{t('review.again')}</button>
-      <button class="btn btn-ghost" type="button" onclick={() => openGameError(game.id, key[0]?.ply ?? (side === 'b' ? 1 : 0))}>{t('review.full')}</button>
+      <button class="btn btn-ghost" type="button" id="review-full" onclick={() => openGameError(game.id, key[0]?.ply ?? (side === 'b' ? 1 : 0))}>{t('review.full')}</button>
     </div>
     <div class="coach-cta" aria-labelledby="coach-cta-title">
       <div class="coach-cta-text">

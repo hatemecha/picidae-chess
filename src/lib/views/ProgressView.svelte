@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, getProfile, openGameError, setView } from '../state.svelte'
+  import { app, getPatterns, getProfile, openGameError, setView } from '../state.svelte'
   import { t, pick, formatNumber } from '../i18n/index.svelte'
   import { COMPETENCIES, getCompetency, type Competency } from '../domain/competencies'
   import { recentDecisions } from '../domain/coaching'
@@ -8,6 +8,8 @@
   import { MIN_GAMES_FOR_NEEDS, type NeedEvidence } from '../domain/profile'
   import type { CompetencyState, MasteryStage } from '../domain/types'
   import { compDomainClass, compTitle, insightText, needEvidenceText } from '../profileText'
+  import CoachReport from '../components/CoachReport.svelte'
+  import Evolution from '../components/Evolution.svelte'
   import PatternList from '../components/PatternList.svelte'
   import PlayerStyle from '../components/PlayerStyle.svelte'
 
@@ -19,6 +21,8 @@
   let expanded = $state<string | null>(null)
   const learner = $derived(app.learner)
   const profile = $derived(getProfile())
+  // With patterns on screen the detail is folded; without them it is all there is to read.
+  const hasPatterns = getPatterns().length > 0
   const needById = $derived(new Map(profile.needs.map((n) => [n.competencyId, n])))
 
   function stageOf(id: string): MasteryStage {
@@ -253,14 +257,22 @@
 {/snippet}
 
 <div class="stack profile-top">
+  {#if profile.gamesAnalyzed > 0}<p class="summary">{gamesSummary}</p>{/if}
   <PatternList />
-  <PlayerStyle />
+  <Evolution />
+  <CoachReport />
 </div>
 
+<h2 class="sr-only">{t('progress.moreTitle')}</h2>
+<details class="fold" open={!hasPatterns}>
+  <summary>{t('style.title')}</summary>
+  <PlayerStyle />
+</details>
+
 {#if profile.gamesAnalyzed > 0}
-  <section class="card diag" aria-labelledby="diag-title">
-    <h2 id="diag-title">{t('progress.gamesTitle')}</h2>
-    <p class="summary">{gamesSummary}</p>
+  <details class="fold" open={!hasPatterns}>
+  <summary>{t('progress.gamesTitle')}</summary>
+  <section class="diag" aria-label={t('progress.gamesTitle')}>
 
     {#if profile.gamesAnalyzed < MIN_GAMES_FOR_NEEDS}
       <p class="small" style="margin-top: 14px;">{t('profile.needMore', { min: MIN_GAMES_FOR_NEEDS })}</p>
@@ -277,7 +289,7 @@
                   <div class="row-between need-head">
                     <span class="need-name {compDomainClass(need.competencyId)}"><span class="dom-dot" aria-hidden="true"></span>{compTitle(need.competencyId)}</span>
                     {#if need.examples[0]}
-                      <button class="btn btn-ghost btn-sm" type="button" onclick={() => openGameError(need.examples[0]!.gameId, need.examples[0]!.ply)}>{t('progress.seeExample')}</button>
+                      <button class="btn btn-ghost btn-sm" type="button" id={'need-' + need.competencyId} onclick={() => openGameError(need.examples[0]!.gameId, need.examples[0]!.ply)}>{t('progress.seeExample')}</button>
                     {/if}
                   </div>
                   {#if profile.needs.length > 1}
@@ -356,6 +368,7 @@
       {/if}
     {/if}
   </section>
+  </details>
 {:else}
   <div class="banner" style="margin-bottom: 18px;">
     <div class="row-between">
@@ -365,8 +378,9 @@
   </div>
 {/if}
 
-<section class="card training" aria-labelledby="training-title">
-  <h2 id="training-title">{t('progress.trainingTitle')}</h2>
+<details class="fold" open={!hasPatterns}>
+<summary>{t('progress.trainingTitle')}</summary>
+<section class="training" aria-label={t('progress.trainingTitle')}>
   <p class="summary">{trainingSummary}</p>
 
   {#if working.length > 0}
@@ -399,6 +413,7 @@
     </div>
   </details>
 </section>
+</details>
 
 <p class="tiny subtle notes">{t('progress.legend')} {t('progress.experimentalNote')}</p>
 <div class="row" style="margin-top: 12px;">
@@ -407,17 +422,23 @@
 </div>
 <style>
   .profile-top { margin-bottom: 22px; }
-  .diag {
-    margin-bottom: 26px;
-    padding: 22px;
+  .fold {
+    border-top: 1px solid var(--border);
+    padding: 4px 0;
+  }
+  .fold > summary {
+    cursor: pointer;
+    padding: 14px 0;
+    font-size: var(--text-title);
+    font-weight: 640;
+  }
+  .fold > :global(section) {
+    margin: 2px 0 20px;
   }
   .diag h3,
   .training h3 {
     font-size: var(--text-body);
     margin-bottom: 8px;
-  }
-  .training {
-    padding: 22px;
   }
   .training h3 {
     margin-top: 20px;

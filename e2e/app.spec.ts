@@ -298,12 +298,15 @@ test.describe('Picidae end-to-end', () => {
     await expect(summary).toContainText('Lo que noté', { timeout: 40000 })
     await expect(button('Jugar otra partida')).toBeVisible()
     await button('Ver la partida completa').click()
-    const review = page.locator('.game.open .review')
+    const review = page.locator('.review')
     await expect(review).toContainText('Tiempo de jugada', { timeout: 40000 })
-    if (await button('Mi jugada anterior').isEnabled()) await button('Mi jugada anterior').click()
-    await expect(review).toContainText('Jugada 1 / 2')
-    await button('Mi jugada siguiente').click()
-    await expect(review).toContainText('Jugada 2 / 2')
+    await button('Ir al inicio').click()
+    await expect(review).toContainText('Posición inicial')
+    await button('Jugada siguiente').click()
+    await expect(review).toContainText('Jugada 1 (Blancas)')
+    await button('Jugada siguiente').click()
+    await expect(review).toContainText('Jugada 1 (Negras)')
+    await expect(review).toContainText('Tu rival jugó')
     await expect(review).toContainText('Evaluación antes y después')
     await goTrain(page)
     await expect(page.locator('.plan')).toContainText('Tu repertorio de apertura')
@@ -391,6 +394,7 @@ test.describe('Picidae end-to-end', () => {
     await expect(page.locator('.review')).toContainText('el motor de ajedrez de tu dispositivo')
 
     await goTrain(page)
+    await page.getByText('Qué incluye el entrenamiento de hoy').click()
     await expect(page.locator('.plan')).toBeVisible()
     await expect(page.locator('.plan')).toContainText('Tus errores')
     await expect(page.locator('.plan')).toContainText('Italiana con negras')
@@ -399,6 +403,49 @@ test.describe('Picidae end-to-end', () => {
     await page.locator('.game-row').click()
     await page.getByRole('button', { name: 'Practicar mis errores' }).click()
     await expect(page.locator('.prompt')).toContainText('Encuentra una jugada mejor')
+  })
+
+  test('game review: keyboard only, every move of both sides, and back to the same point of the list', async ({ page }) => {
+    await page.goto('/')
+    await goNav(page, 'Partidas')
+    await page.locator('details.manual summary').click()
+    // Many short games make the list longer than the screen.
+    const pgn = (n: number) => '[Event "Test"]\n[Date "2026.01.' + String(n).padStart(2, '0') + '"]\n[White "Alice' + n + '"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0'
+    await page.locator('#pgn-input').fill(Array.from({ length: 24 }, (_, i) => pgn(i + 1)).join('\n\n'))
+    await page.getByRole('button', { name: 'Negras', exact: true }).click()
+    await page.getByRole('button', { name: 'Guardar sin analizar' }).click()
+    await expect(page.locator('.game')).toHaveCount(20)
+    await page.getByRole('button', { name: /Mostrar más/ }).click()
+    await expect(page.locator('.game')).toHaveCount(24)
+
+    const row = page.locator('.game-row').nth(22)
+    const opponent = (await row.locator('strong').textContent())!
+    await row.focus()
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(100)
+    const top = (await row.boundingBox())!.y
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('contra ' + opponent)
+
+    const explain = page.locator('.explain')
+    await page.keyboard.press('Home')
+    await expect(explain).toContainText('Posición inicial')
+    await page.keyboard.press('ArrowRight')
+    await expect(explain).toContainText('Tu rival jugó · Peón de e2 a e4')
+    await page.keyboard.press('ArrowRight')
+    await expect(explain).toContainText('Tu jugada · Peón de e7 a e5')
+    await page.keyboard.press('End')
+    await expect(page.locator('.moves [aria-current]')).toHaveAttribute('aria-label', /Dama de h5 a f7, captura peón, jaque mate/)
+    await page.keyboard.press('ArrowLeft')
+    await expect(explain).toContainText('Jugada 3 (Negras)')
+    // With the focus on the board the arrows move the square cursor, not the game.
+    await page.locator('.review [data-square="e4"]').focus()
+    await page.keyboard.press('ArrowLeft')
+    await expect(explain).toContainText('Jugada 3 (Negras)')
+
+    await page.getByRole('button', { name: 'Volver', exact: true }).press('Enter')
+    await expect(page.locator('.game')).toHaveCount(24)
+    await expect(page.locator('.game-row').nth(22)).toBeFocused()
+    expect(Math.abs((await row.boundingBox())!.y - top)).toBeLessThan(4)
   })
 
   test('account linking: Lichess games with server evaluations drive the diagnosis and the plan', async ({ page }) => {
@@ -463,16 +510,32 @@ test.describe('Picidae end-to-end', () => {
     await goNav(page, 'Perfil')
     await expect(page.locator('.diag')).toContainText('Lo que más te cuesta')
     await expect(page.locator('.diag')).toContainText('4 partidas')
-    await expect(page.locator('.diag')).toContainText('1450')
+    await expect(page.locator('.profile-top .summary')).toContainText('1450')
+
+    // A pattern walks all its positions, one game after another, and going back returns to its button.
+    const pattern = page.locator('[data-pattern="mateAllowed"]')
+    await expect(pattern).toContainText('4 veces en 4 partidas')
+    await pattern.getByRole('button', { name: 'Ver las 4 posiciones' }).click()
+    await expect(page.locator('.queue')).toContainText('Posición 1 de 4')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('contra Rival4')
+    await expect(page.locator('.review')).toContainText('Probablemente estaba a tu alcance', { timeout: 30_000 })
+    for (const n of [2, 3, 4]) {
+      await page.getByRole('button', { name: 'Posición siguiente' }).click()
+      await expect(page.locator('.queue')).toContainText('Posición ' + n + ' de 4')
+      await expect(page.locator('.review')).toContainText('Error grave')
+    }
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('contra Rival1')
+    await page.getByRole('button', { name: 'Volver', exact: true }).click()
+    await expect(pattern.getByRole('button', { name: 'Ver las 4 posiciones' })).toBeFocused()
 
     // A real example of the top need opens the game at that mistake.
+    await page.locator('summary', { hasText: 'Lo que dicen tus partidas' }).click()
     await page.locator('.diag').getByRole('button', { name: 'Ver ejemplo' }).first().click()
-    await expect(page.locator('.game.open .review')).toBeVisible()
-    await expect(page.locator('.game.open .review').getByRole('button', { name: 'Caballo de g8 a f6' }).first()).toBeVisible()
+    await expect(page.locator('.review').getByRole('button', { name: 'Caballo de g8 a f6' }).first()).toBeVisible()
 
     // The session starts with the learner's own mistake, explained with move chips that preview on the board.
     await goTrain(page)
-    await page.getByRole('button', { name: 'Entrenar', exact: true }).last().click()
+    await page.locator('[data-door="training"]').click()
     await expect(page.locator('.prompt').getByRole('button', { name: 'Caballo de g8 a f6' })).toBeVisible()
     await page.locator('.context').getByRole('button', { name: /^Dama de h5 a f7/ }).hover()
     await expect(page.locator('.preview-bar')).toContainText('Dama de h5 a f7')
@@ -592,6 +655,7 @@ test.describe('Picidae end-to-end', () => {
     await expect(page.locator('.coach-week')).toContainText('0 de 6 pasos')
     await expect(page.locator('[data-door="training"]')).toContainText('Tu plan, paso 1: Día 1: amenazas')
     await expect(page.getByRole('button', { name: '30 min' })).toHaveAttribute('aria-pressed', 'true')
+    await page.getByText('Qué incluye el entrenamiento de hoy').click()
     await page.getByText('¿Por qué esta sesión?').click()
     await expect(page.locator('.rationale-list')).toContainText('Tu plan del entrenador (IA) prioriza: Piezas indefensas y amenazas.')
 
@@ -602,6 +666,7 @@ test.describe('Picidae end-to-end', () => {
     await expect(report.getByLabel('Actualizar el plan solo cuando haya datos nuevos')).not.toBeChecked()
     await goTrain(page)
     await expect(page.locator('.coach-week')).toHaveCount(0)
+    await page.getByText('Qué incluye el entrenamiento de hoy').click()
     await expect(page.getByRole('button', { name: '15 min' })).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -732,5 +797,26 @@ test.describe('mobile layout', () => {
     await page.locator('[data-square="c2"]').tap()
     await page.locator('[data-square="c6"]').tap()
     await expect(page.locator('.feedback-correct')).toBeVisible()
+  })
+
+  test('the game review fits a phone: board on top, controls at the bottom, no horizontal scrolling', async ({ page }) => {
+    await page.goto('/')
+    await goNav(page, 'Partidas')
+    await page.locator('details.manual summary').click()
+    await page.locator('#pgn-input').fill('[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0')
+    await page.getByRole('button', { name: 'Negras', exact: true }).click()
+    await page.getByRole('button', { name: 'Analizar y guardar', exact: true }).click()
+    await expect(page.locator('.game .count-danger')).toBeVisible({ timeout: 60_000 })
+    await page.locator('.game-row').click()
+    await expect(page.locator('.review')).toContainText('Error grave')
+    const size = page.viewportSize()!
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width)
+    const board = (await page.locator('.review .board').boundingBox())!
+    expect(board.y + board.height).toBeLessThan(size.height)
+    const bar = (await page.locator('.review-bar').boundingBox())!
+    expect(Math.round(bar.y + bar.height)).toBe(size.height)
+    await page.getByRole('button', { name: 'La mejor línea' }).click()
+    await page.getByRole('button', { name: 'Jugada siguiente' }).click()
+    await expect(page.locator('.explain')).toContainText('Dama de h5 a f7')
   })
 })

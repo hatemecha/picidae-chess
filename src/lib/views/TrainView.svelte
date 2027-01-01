@@ -19,7 +19,6 @@
 
   let minutes = $state(app.learner.settings.defaultMinutes)
   let customMinutes = $state(String(app.learner.settings.defaultMinutes))
-  let dismissedDiagnostic = $state(false)
   const presets = [5, 15, 30, 60]
 
   const now = $derived(Date.now())
@@ -40,9 +39,6 @@
   const hasAccount = $derived(!!(accounts.lichess || accounts.chesscom))
   const onboarding = $derived(
     !hasAccount && app.learner.games.length === 0 && app.learner.history.length === 0 && !app.learner.diagnostic && !app.learner.activeSession && !app.learner.assessment
-  )
-  const showDiagnostic = $derived(
-    !onboarding && !hasAccount && app.learner.games.length === 0 && !app.learner.diagnostic && app.learner.history.length === 0 && !dismissedDiagnostic
   )
   let draftCount = $state(draftAnswers())
   const active = $derived(app.learner.activeSession)
@@ -131,7 +127,8 @@
     {
       id: 'assessment' as Door,
       piece: 'K',
-      title: t(draft?.pgn ? 'match.resume' : 'match.title'),
+      title: t('match.title'),
+      cta: t(draft?.pgn ? 'match.resume' : 'home.playCta'),
       body: t('home.assessmentBody'),
       status: draft?.pgn
         ? t('home.assessmentDraft', { n: draft.seconds.length })
@@ -142,7 +139,8 @@
     {
       id: 'training' as Door,
       piece: 'N',
-      title: t(active ? 'train.ctaContinue' : 'home.trainingTitle'),
+      title: t('home.trainingTitle'),
+      cta: t(active ? 'train.ctaContinue' : 'train.cta'),
       body: active
         ? t('home.trainingActive', { done: activeDone, total: activeTotal })
         : plan.blocks.length
@@ -156,6 +154,7 @@
       id: 'profile' as Door,
       piece: 'Q',
       title: t('home.profileTitle'),
+      cta: t('home.profileCta'),
       body: profile.gamesAnalyzed >= MIN_GAMES_FOR_NEEDS && profile.needs[0] && profile.needs[0].confidence !== 'low'
         ? t('home.profileTop', { competency: compTitle(profile.needs[0].competencyId) })
         : assessments.length || profile.gamesAnalyzed
@@ -168,6 +167,8 @@
           : t('home.profileBasis', { games: profile.gamesAnalyzed + assessments.length })
     }
   ])
+  const main = $derived(doors.find((d) => d.id === next.door)!)
+  const others = $derived(doors.filter((d) => d.id !== next.door))
 </script>
 
 <div class={onboarding ? 'sr-only' : 'page-head'}>
@@ -211,61 +212,29 @@
   <SyncStatus />
   {#if draftCount > 0}<div style="margin-bottom: 16px;">{@render draftCard()}</div>{/if}
 
-  <section class="doors" aria-label={t('home.doorsLabel')}>
-    {#each doors as door (door.id)}
-      {const recommended = $derived(next.door === door.id)}
-      <button type="button" class={['door', { recommended }]} onclick={() => open(door.id)} data-door={door.id}
-        aria-label={door.title} aria-describedby={(recommended ? 'next-reason ' : '') + 'door-body-' + door.id + ' door-status-' + door.id}>
-        <span class="door-head">
-          <img src="/pieces/classic/w{door.piece}.svg" alt="" aria-hidden="true" />
-          {#if recommended}<span class="door-flag small" aria-hidden="true">{t('home.recommended')}</span>{/if}
-        </span>
-        <strong class="door-title">{door.title}</strong>
-        {#if recommended}
-          <span class="door-reason small" id="next-reason"><span class="sr-only">{t('home.recommended')}: </span>{t(next.key, next.params)}</span>
-        {/if}
-        <span class="door-body small" id={'door-body-' + door.id}>{door.body}</span>
-        <span class="door-status tiny subtle" id={'door-status-' + door.id}>{door.status}</span>
-        <svg class="icon door-go" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
-      </button>
-    {/each}
-  </section>
-
-  {#if coachPlan || coachRun.busy}
-    <section class="coach-week" aria-labelledby="coach-week-title">
-      <div class="row-between">
-        <h2 id="coach-week-title" class="small">{coachStep ? t('home.coachWeek', { done: coachStep.done, total: coachStep.total }) : t('home.coachWeekTitle')}</h2>
-        <button class="link-btn small" type="button" onclick={() => setView('progress')}>{t('home.coachWeekSee')}</button>
-      </div>
-      <CoachProgress compact />
-      {#if coachPlan && coachStep}
-        {#if coachStep.over}
-          <p class="small subtle">{t('home.coachWeekDone')}</p>
-        {:else}
-          <ol class="week-strip">
-            {#each coachPlan.week as d (d.day)}
-              <li class={{ today: d.day === coachEntry?.day, past: coachDoneDays.has(d.day) }} aria-current={d.day === coachEntry?.day ? 'step' : undefined}>
-                <span class="tiny subtle">{coachDoneDays.has(d.day) ? '✓ ' : ''}{t('coach.plan.day', { n: d.day })}</span>
-                <span class="small">{t('coach.action.' + d.action)}{d.minutes ? ' · ' + d.minutes + ' ' + t('common.minutesShort') : ''}</span>
-              </li>
-            {/each}
-          </ol>
-          {#if coachEntry}
-            <p class="small">{coachDone ? t('home.coachNext', { action: t('coach.action.' + coachEntry.action) }) + ' ' : ''}{coachEntry.note}</p>
-          {/if}
-        {/if}
-      {/if}
-    </section>
-  {/if}
-
   <div class="train-grid below">
     <section class="stack">
+      <div class="card now" data-door={main.id}>
+        <p class="now-flag small">{t('home.recommended')}</p>
+        <div class="now-head">
+          <img src="/pieces/classic/w{main.piece}.svg" alt="" aria-hidden="true" />
+          <h2>{main.title}</h2>
+        </div>
+        <p id="next-reason">{t(next.key, next.params)}</p>
+        <p class="small subtle">{main.body}</p>
+        {#if main.id === 'training' && !active}{@render durations()}{/if}
+        <div>
+          <button class="btn btn-primary btn-lg" type="button" aria-describedby="next-reason" disabled={main.id === 'training' && !active && plan.blocks.length === 0} onclick={() => open(main.id)}>{main.cta}</button>
+        </div>
+        <p class="tiny subtle">{main.status}</p>
+      </div>
+
       {#if active}
-        <div class="card">
+        <div>
           <h2 class="card-title">{t('train.resumeTitle')}</h2>
           <p class="small subtle">{t('train.discardIntro', { done: activeDone, total: activeTotal })}</p>
           {#if !confirmDiscard}
-            <div style="margin-top: 10px;"><button class="btn btn-ghost btn-sm" type="button" onclick={() => (confirmDiscard = true)}>{t('train.discardSession')}</button></div>
+            <div class="quiet"><button class="btn btn-ghost btn-sm" type="button" onclick={() => (confirmDiscard = true)}>{t('train.discardSession')}</button></div>
           {:else}
             <div class="discard-confirm" role="alert">
               <p class="small">{t('train.discardConfirm', { done: activeDone, total: activeTotal })}</p>
@@ -277,64 +246,68 @@
           {/if}
         </div>
       {:else}
-        <div class="card">
-          <div class="row-between">
-            <h2 class="card-title">{t('home.planTitle')}</h2>
-          </div>
-          <div class="time-row">
-            <span class="small subtle">{t('home.duration')}</span>
-            <div class="chips" role="group" aria-label={t('train.timeQuestion')}>
-              {#each presets as p (p)}
-                <button type="button" class="chip" aria-pressed={minutes === p} onclick={() => chooseTime(p)}>
-                  {p} {t('common.minutesShort')}
-                </button>
-              {/each}
-            </div>
-            <label class="custom" for="custom-minutes">
-              <span class="sr-only">{t('train.customTime')}</span>
-              <input id="custom-minutes" class="input custom-input" type="number" min="3" max="120" inputmode="numeric"
-                bind:value={customMinutes} onchange={applyCustom} aria-label={t('train.customTime')} />
-              <span class="subtle small">{t('common.minutesShort')}</span>
-            </label>
-          </div>
-          <hr class="sep" />
+        <details class="fold plan-fold">
+          <summary>{t('home.planTitle')} <span class="subtle small num">~{minutesOf(plan.estimatedSec)} {t('common.minutesShort')}</span></summary>
+          {#if main.id !== 'training'}{@render durations()}{/if}
           <PlanPreview {plan} />
-          <div class="row" style="margin-top: 14px;">
-            <button class="btn" type="button" onclick={startTraining} disabled={plan.blocks.length === 0}>{t('train.cta')}</button>
-          </div>
-        </div>
+          {#if main.id !== 'training'}
+            <div class="row" style="margin-top: 14px;">
+              <button class="btn" type="button" onclick={startTraining} disabled={plan.blocks.length === 0}>{t('train.cta')}</button>
+            </div>
+          {/if}
+        </details>
       {/if}
 
-      {#if showDiagnostic && !active}
-        <div class="banner diagnostic-banner">
-          <div class="row-between">
-            <div style="max-width: 520px;">
-              <div class="card-title" style="margin-bottom: 4px;">{t('train.diagnosticTitle')}</div>
-              <p class="small subtle">{t('train.diagnosticBody')}</p>
-            </div>
-            <div class="row">
-              <button class="btn" type="button" onclick={startDiagnostic}>{t('train.diagnosticCta')}</button>
-              <button class="btn btn-ghost btn-sm" type="button" onclick={() => (dismissedDiagnostic = true)}>{t('common.retryLater')}</button>
-            </div>
-          </div>
-        </div>
+      {#if coachPlan || coachRun.busy}
+        <CoachProgress compact />
+        <details class="fold coach-week">
+          <summary>{coachStep ? t('home.coachWeek', { done: coachStep.done, total: coachStep.total }) : t('home.coachWeekTitle')}</summary>
+          {#if coachPlan && coachStep}
+            {#if coachStep.over}
+              <p class="small subtle">{t('home.coachWeekDone')}</p>
+            {:else}
+              <ol class="week-list small">
+                {#each coachPlan.week as d (d.day)}
+                  <li class={{ today: d.day === coachEntry?.day, past: coachDoneDays.has(d.day) }} aria-current={d.day === coachEntry?.day ? 'step' : undefined}>
+                    <span class="subtle">{coachDoneDays.has(d.day) ? '✓ ' : ''}{t('coach.plan.day', { n: d.day })}</span>
+                    <span>{t('coach.action.' + d.action)}{d.minutes ? ' · ' + d.minutes + ' ' + t('common.minutesShort') : ''}</span>
+                  </li>
+                {/each}
+              </ol>
+              {#if coachEntry}
+                <p class="small">{coachDone ? t('home.coachNext', { action: t('coach.action.' + coachEntry.action) }) + ' ' : ''}{coachEntry.note}</p>
+              {/if}
+            {/if}
+          {/if}
+          <p style="margin-top: 8px;"><button class="link-btn small" type="button" onclick={() => setView('progress')}>{t('home.coachWeekSee')}</button></p>
+        </details>
       {/if}
     </section>
 
     <aside class="stack">
+      <div class="more">
+        <h2 class="small subtle">{t('home.moreTitle')}</h2>
+        {#each others as door (door.id)}
+          <button type="button" class="route" data-door={door.id} aria-label={door.title} aria-describedby={'door-body-' + door.id} onclick={() => open(door.id)}>
+            <span><strong>{door.title}</strong><span class="small subtle" id={'door-body-' + door.id}>{door.id === 'assessment' ? door.status : door.body}</span></span>
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
+          </button>
+        {/each}
+        <button type="button" class="route" onclick={() => setView('games')}>
+          <span><strong>{t('home.gamesTitle')}</strong><span class="small subtle">{t('home.gamesBody')}</span></span>
+          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
+        </button>
+        <button type="button" class="route" onclick={startDiagnostic}>
+          <span><strong>{t('onboarding.diagnostic')}</strong><span class="small subtle">{t(app.learner.diagnostic ? 'train.diagnosticDone' : 'onboarding.quiz')}</span></span>
+          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
+        </button>
+      </div>
       {#if hasAccount}
-        <div class="sync-line small">
-          <span class="subtle">
-            {accounts.lichess ? 'Lichess: ' + accounts.lichess : ''}{accounts.lichess && accounts.chesscom ? ' · ' : ''}{accounts.chesscom ? 'Chess.com: ' + accounts.chesscom : ''}
-          </span>
-          <span class="subtle tiny">
-            {app.learner.sync.lastSyncAt ? t('sync.last', { when: relativeTime(app.learner.sync.lastSyncAt) }) : t('sync.never')}
-          </span>
-          {#if sync.error}
-            <span class="tiny error-text" role="alert">{t(sync.error)}</span>
-          {/if}
-          <button class="btn btn-sm" type="button" onclick={() => void syncNow()} disabled={sync.phase !== 'idle'}>{t('sync.now')}</button>
-        </div>
+        <p class="tiny subtle">
+          {[accounts.lichess ? 'Lichess: ' + accounts.lichess : '', accounts.chesscom ? 'Chess.com: ' + accounts.chesscom : '', app.learner.sync.lastSyncAt ? t('home.synced', { when: relativeTime(app.learner.sync.lastSyncAt) }) : t('sync.never')].filter(Boolean).join(' · ')}
+          <button class="link-btn" type="button" onclick={() => void syncNow()} disabled={sync.phase !== 'idle'}>{t('sync.now')}</button>
+        </p>
+        {#if sync.error}<p class="tiny error-text" role="alert">{t(sync.error)}</p>{/if}
       {:else}
         <div class="card link-card">
           <div class="card-title">{t('train.linkTitle')}</div>
@@ -342,20 +315,28 @@
           <AccountLink />
         </div>
       {/if}
-      <div class="more">
-        <h2 class="small subtle">{t('home.moreTitle')}</h2>
-        <button type="button" class="route" onclick={startDiagnostic}>
-          <span><strong>{t('onboarding.diagnostic')}</strong><span class="small subtle">{t(app.learner.diagnostic ? 'train.diagnosticDone' : 'onboarding.quiz')}</span></span>
-          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
-        </button>
-        <button type="button" class="route" onclick={() => setView('games')}>
-          <span><strong>{t('home.gamesTitle')}</strong><span class="small subtle">{t('home.gamesBody')}</span></span>
-          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>
-        </button>
-      </div>
     </aside>
   </div>
 {/if}
+
+{#snippet durations()}
+  <div class="time-row">
+    <span class="small subtle">{t('home.duration')}</span>
+    <div class="chips" role="group" aria-label={t('train.timeQuestion')}>
+      {#each presets as p (p)}
+        <button type="button" class="chip" aria-pressed={minutes === p} onclick={() => chooseTime(p)}>
+          {p} {t('common.minutesShort')}
+        </button>
+      {/each}
+    </div>
+    <label class="custom" for="custom-minutes">
+      <span class="sr-only">{t('train.customTime')}</span>
+      <input id="custom-minutes" class="input custom-input" type="number" min="3" max="120" inputmode="numeric"
+        bind:value={customMinutes} onchange={applyCustom} aria-label={t('train.customTime')} />
+      <span class="subtle small">{t('common.minutesShort')}</span>
+    </label>
+  </div>
+{/snippet}
 
 {#snippet draftCard()}
   <div class="card resume-card">
@@ -369,61 +350,18 @@
 {/snippet}
 
 <style>
-  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .door:hover { transform: translateY(-2px); box-shadow: 0 8px 22px -14px rgb(0 0 0 / 0.7); }
-    .door:hover .door-go { transform: translateX(3px); }
-  }
-  .door-go { transition: transform .18s ease; }
-  @media (prefers-reduced-motion: no-preference) {
-    .doors .door { animation: door-in 320ms ease-out both; }
-    .doors .door:nth-child(2) { animation-delay: 50ms; }
-    .doors .door:nth-child(3) { animation-delay: 100ms; }
-  }
-  @keyframes door-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-  .coach-week { margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); display: grid; gap: 10px; }
-  .coach-week h2 { font-size: var(--text-small, 0.875rem); font-weight: 600; }
-  .week-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
-  .week-strip li { display: grid; gap: 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); min-width: 0; }
-  .week-strip li.past { opacity: 0.55; }
-  .week-strip li.today { border-color: var(--accent); background: var(--accent-soft); }
-  .week-strip li { transition: background-color 200ms ease, border-color 200ms ease, opacity 200ms ease; }
-  @media (max-width: 640px) {
-    .week-strip { grid-template-columns: 1fr; gap: 4px; }
-    .week-strip li { grid-template-columns: 4.5em 1fr; align-items: baseline; padding: 5px 10px; }
-  }
-  .doors {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px;
-    margin-bottom: 26px;
-  }
-  .door {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    text-align: left;
-    padding: 18px 20px 16px;
-    min-height: 196px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    color: var(--ink);
-    cursor: pointer;
-    transition: border-color .15s ease, background-color .15s ease, transform .18s ease, box-shadow .18s ease;
-  }
-  .door:hover { border-color: var(--border-strong, var(--muted)); background: var(--surface-2); }
-  .door.recommended { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-  .door-head { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-bottom: 6px; }
-  .door-head img { width: 34px; height: 34px; background: var(--board-dark); padding: 2px; border-radius: var(--radius-sm); }
-  .door-flag { color: var(--accent); font-weight: 600; }
-  .door-title { font-size: var(--text-title); font-weight: 640; line-height: 1.25; padding-right: 22px; }
-  .door-reason { color: var(--ink); }
-  .door-body { color: var(--muted); }
-  .door-status { margin-top: auto; padding-top: 8px; }
-  .door-go { position: absolute; right: 16px; bottom: 16px; color: var(--muted); }
-  .door:hover .door-go, .door.recommended .door-go { color: var(--accent); }
+  .now { display: grid; gap: 10px; padding: 22px; border-color: var(--accent); }
+  .now-flag { color: var(--accent); font-weight: 600; }
+  .now-head { display: flex; align-items: center; gap: 12px; }
+  .now-head img { width: 34px; height: 34px; background: var(--board-dark); padding: 2px; border-radius: var(--radius-sm); }
+  .now-head h2 { font-size: var(--text-title); font-weight: 640; line-height: 1.25; }
+  .now p { max-width: 60ch; }
+  .quiet { margin: 4px 0 0 -10px; }
+  .fold { border-top: 1px solid var(--border); }
+  .fold > summary { cursor: pointer; padding: 14px 0; font-weight: 620; }
+  .week-list { list-style: none; margin: 0 0 8px; padding: 0; }
+  .week-list li { display: grid; grid-template-columns: 5.5em 1fr; gap: 8px; padding: 6px 8px; border-radius: var(--radius-xs); }
+  .week-list li.today { background: var(--accent-soft); font-weight: 600; }
 
   .discard-confirm {
     margin-top: 12px;
@@ -479,14 +417,9 @@
     .custom-input { --custom-h: 44px; }
   }
   .custom-input { width: 76px; min-height: var(--custom-h, 36px); padding: 6px 10px; }
-  .diagnostic-banner { padding: 16px; }
-  .sync-line { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 2px 0; }
   .error-text { color: var(--danger); }
   .resume-card { border-color: var(--accent); }
   @media (max-width: 900px) {
-    .doors { grid-template-columns: 1fr; gap: 10px; margin-bottom: 20px; }
-    .door { min-height: 0; padding: 14px 16px; }
-    .door-head img { width: 28px; height: 28px; }
     .train-grid { grid-template-columns: 1fr; }
     .welcome { margin: 0 auto; max-width: 540px; }
     .welcome aside { grid-column: auto; grid-row: auto; }

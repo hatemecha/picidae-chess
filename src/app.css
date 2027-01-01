@@ -468,9 +468,9 @@ html { scroll-padding-top: 68px; }
 
 @media (max-width: 720px) {
   html { scroll-padding-top: 64px; scroll-padding-bottom: calc(var(--bottom-nav) + 12px); }
-  /* During an exercise or the assessment there is one task on screen: the navigation steps aside, «Salir» pauses. */
-  :root:has(.session-head, .session-top, .match-head, .interview) { --bottom-nav: 0px; }
-  :root:has(.session-head, .session-top, .match-head, .interview) .nav { display: none; }
+  /* During an exercise, the assessment or a review there is one task on screen: the navigation steps aside, «Salir» or «Volver» leaves. */
+  :root:has(.session-head, .session-top, .match-head, .interview, .review-bar) { --bottom-nav: 0px; }
+  :root:has(.session-head, .session-top, .match-head, .interview, .review-bar) .nav { display: none; }
 }
 
 /* Phones: the four sections sit at the bottom, within reach of the thumb. */

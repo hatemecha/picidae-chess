@@ -12,7 +12,7 @@ import {
 } from './domain/mastery'
 import { migrateLearnerState, CURRENT_VERSION } from './domain/migrations'
 import { buildProfile, needWeights, placementFromGames, type PlayerProfile } from './domain/profile'
-import { findPatterns, trainablePositions, type Pattern } from './domain/patterns'
+import { findPatterns, trainablePositions, type Pattern, type PatternCase, type PatternId } from './domain/patterns'
 import { buildStyle, traitNeeds, type StyleProfile } from './domain/style'
 import { buildReportPayload, type ReportPayload } from './coachLlm'
 import { coachProgress, effectiveFocus, effectiveSkip, markCoachDone, MIX_FACTOR, refreshReason, type CoachActivity, type CoachPlan, type ConceptNow, type RefreshReason } from './domain/coachPlan'
@@ -41,7 +41,20 @@ import type {
 } from './domain/types'
 import { setLang, t } from './i18n/index.svelte'
 
-export type View = 'train' | 'session' | 'assessment' | 'diagnosis' | 'progress' | 'games' | 'settings'
+export type View = 'train' | 'session' | 'assessment' | 'diagnosis' | 'progress' | 'games' | 'review' | 'settings'
+
+/** What the review screen shows, and the place it goes back to. */
+export interface ReviewTarget {
+  gameId: string
+  /** Move to open at; the first mistake when missing. */
+  ply?: number
+  /** Positions of a pattern, walked one after another across games. */
+  queue?: { id: PatternId; cases: PatternCase[]; index: number }
+  from: View
+  scroll: number
+  /** The control that opened it and how far down the window it was, to come back to the same point. */
+  opener?: { id: string; top: number }
+}
 
 export const app = $state<{
   ready: boolean
@@ -53,8 +66,7 @@ export const app = $state<{
   /** Increments whenever games change, so derived views can recompute the profile. */
   gamesVersion: number
   updateAvailable: boolean
-  /** A game error another view asked to open in Partidas. */
-  gameFocus: { gameId: string; ply: number } | null
+  review: ReviewTarget | null
   /** Assessment game shown in its review (questions and summary) inside the assessment screen. */
   assessmentReview: string | null
 }>({
@@ -66,7 +78,7 @@ export const app = $state<{
   engineStatus: 'idle',
   gamesVersion: 0,
   updateAvailable: false,
-  gameFocus: null,
+  review: null,
   assessmentReview: null
 })
 
@@ -131,15 +143,53 @@ export async function persistNow(): Promise<void> {
   }
 }
 
-/** Opens Partidas with one game expanded at one of its errors. */
-export function openGameError(gameId: string, ply: number): void {
+/** Opens the review screen and remembers where it was opened from. */
+function openReviewAt(target: Omit<ReviewTarget, 'from' | 'scroll' | 'opener'>): void {
   markCoachActivity('review')
-  app.gameFocus = { gameId, ply }
-  setView('games')
+  const active = typeof document === 'undefined' ? null : document.activeElement
+  app.review = { ...target, from: app.view, scroll: typeof window === 'undefined' ? 0 : window.scrollY, ...(active?.id ? { opener: { id: active.id, top: active.getBoundingClientRect().top } } : {}) }
+  setView('review')
+}
+
+export function openGame(gameId: string): void {
+  openReviewAt({ gameId })
+}
+
+export function openGameError(gameId: string, ply: number): void {
+  openReviewAt({ gameId, ply })
+}
+
+/** Walks every position of a pattern, even when they come from different games. */
+export function openPattern(pattern: Pattern): void {
+  const first = pattern.cases[0]
+  if (first) openReviewAt({ ...first, queue: { id: pattern.id, cases: pattern.cases, index: 0 } })
+}
+
+export function stepReviewQueue(dir: 1 | -1): void {
+  const r = app.review
+  const next = r?.queue?.cases[r.queue.index + dir]
+  if (r?.queue && next) app.review = { ...r, ...next, queue: { ...r.queue, index: r.queue.index + dir } }
+}
+
+/** Back to the same point of the screen that opened the review. */
+export function closeReview(): void {
+  const r = app.review
+  setView(r?.from ?? 'games')
+  if (!r || typeof document === 'undefined') return
+  // After the screen is drawn and its heading has taken the focus (see App.svelte).
+  setTimeout(() => {
+    const el = r.opener ? document.getElementById(r.opener.id) : null
+    for (let d = el?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true
+    el?.focus({ preventScroll: true })
+    // By the control, not by the page offset: something above it may have changed height.
+    if (el && r.opener) window.scrollBy?.(0, el.getBoundingClientRect().top - r.opener.top)
+    else window.scrollTo?.(0, r.scroll)
+  }, 0)
 }
 
 export function setView(view: View): void {
   app.view = view
+  if (view !== 'review') app.review = null
   if (typeof window !== 'undefined') window.scrollTo?.(0, 0)
 }
 
