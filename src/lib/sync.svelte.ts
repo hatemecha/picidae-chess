@@ -1,7 +1,8 @@
-import { analyzePgn, createEngineCache } from './domain/analysis'
-import { chesscomGamesToRecords, isValidUsername, parseLichessNdjson } from './domain/games'
-import type { AnalyzedError, GameRecord, ReachMeasure } from './domain/types'
-import { lazyProvider } from './engine/client'
+import { analyzePgn } from './domain/analysis'
+import { chesscomGamesToRecords, countedGames, isValidUsername, parseLichessNdjson } from './domain/games'
+import type { AnalyzedError, GameRecord, ReachMeasure, Speed } from './domain/types'
+import { analysisEngines, lazyProvider, releaseEngines } from './engine/client'
+import { remainingSeconds, runPool } from './engine/pool'
 import { searchReach } from './engine/reachSearch'
 import { app, addGames, persistNow, persistSoon, storeAnalyzedGame, storeReach } from './state.svelte'
 
@@ -13,6 +14,8 @@ export const sync = $state<{
   analyzedDone: number
   analyzedTotal: number
   currentLabel: string
+  /** Estimated seconds left, once there is a pace to go by. */
+  secondsLeft: number | null
   error: string | null
   /** Short message after a successful run (key + params). */
   lastResult: { key: string; params: Record<string, string | number> } | null
@@ -22,16 +25,14 @@ export const sync = $state<{
   analyzedDone: 0,
   analyzedTotal: 0,
   currentLabel: '',
+  secondsLeft: null,
   error: null,
   lastResult: null
 })
 
-/** Games requested on the first sync and per later sync. */
-export const FIRST_SYNC_GAMES = 60
 export const AUTO_SYNC_INTERVAL_MS = 3 * 3600_000
 
 let controller: AbortController | null = null
-const cache = createEngineCache()
 
 export class SyncError extends Error {
   constructor(public readonly key: string, public readonly detail?: string) {
@@ -68,10 +69,10 @@ export async function verifyAccount(kind: AccountKind, username: string): Promis
   return data.username ?? u
 }
 
-export async function fetchLichessGames(username: string, since: number | undefined, max: number, now: number): Promise<GameRecord[]> {
+export async function fetchLichessGames(username: string, since: number | undefined, max: number, now: number, speeds: readonly Speed[]): Promise<GameRecord[]> {
   const params = new URLSearchParams({
     max: String(max),
-    perfType: 'bullet,blitz,rapid,classical,correspondence',
+    perfType: speeds.join(','),
     pgnInJson: 'true',
     evals: 'true',
     clocks: 'true',
@@ -85,7 +86,7 @@ export async function fetchLichessGames(username: string, since: number | undefi
   return parseLichessNdjson(await res.text(), username, now)
 }
 
-export async function fetchChesscomGames(username: string, since: number | undefined, max: number, now: number): Promise<GameRecord[]> {
+export async function fetchChesscomGames(username: string, since: number | undefined, max: number, now: number, speeds: readonly Speed[]): Promise<GameRecord[]> {
   const u = encodeURIComponent(username.toLowerCase())
   const res = await fetchChecked('https://api.chess.com/pub/player/' + u + '/games/archives')
   const data = (await res.json()) as { archives?: string[] }
@@ -96,7 +97,7 @@ export async function fetchChesscomGames(username: string, since: number | undef
     const monthRes = await fetchChecked(url)
     const month = (await monthRes.json()) as { games?: unknown }
     const records = chesscomGamesToRecords(month.games, username, now).filter((g) => !since || (g.playedAt ?? 0) > since)
-    out.push(...records)
+    out.push(...countedGames(records, speeds))
     if (out.length >= max) break
     // Older archives cannot contain newer games.
     if (since && records.length === 0) break
@@ -133,6 +134,7 @@ export function unlinkAccount(kind: AccountKind): void {
 export async function syncNow(now = Date.now()): Promise<void> {
   if (sync.phase !== 'idle') return
   const { lichess, chesscom } = app.learner.settings.accounts
+  const { speeds, syncGames } = app.learner.settings
   sync.error = null
   sync.lastResult = null
   sync.fetchedNew = 0
@@ -142,14 +144,14 @@ export async function syncNow(now = Date.now()): Promise<void> {
       sync.phase = 'fetching'
       if (lichess) {
         const since = app.learner.sync.lichessLastGameAt
-        const games = await fetchLichessGames(lichess, since, FIRST_SYNC_GAMES, now)
+        const games = await fetchLichessGames(lichess, since, syncGames, now, speeds)
         added += addGames(games)
         const newest = Math.max(since ?? 0, ...games.map((g) => g.playedAt ?? 0))
         if (newest > 0) app.learner.sync.lichessLastGameAt = newest
       }
       if (chesscom) {
         const since = app.learner.sync.chesscomLastGameAt
-        const games = await fetchChesscomGames(chesscom, since, FIRST_SYNC_GAMES, now)
+        const games = await fetchChesscomGames(chesscom, since, syncGames, now, speeds)
         added += addGames(games)
         const newest = Math.max(since ?? 0, ...games.map((g) => g.playedAt ?? 0))
         if (newest > 0) app.learner.sync.chesscomLastGameAt = newest
@@ -170,23 +172,42 @@ export async function syncNow(now = Date.now()): Promise<void> {
   if (!sync.error) sync.lastResult = { key: 'sync.result', params: { added, analyzed: sync.analyzedDone } }
 }
 
-/** Analyses every imported game that has a known learner side and no analysis yet, newest first. */
-export async function analyzePending(): Promise<void> {
-  if (sync.phase !== 'idle') return
-  const pending = app.learner.games
+/** Games waiting for analysis, newest first. */
+export function pendingGames(): GameRecord[] {
+  return countedGames(app.learner.games, app.learner.settings.speeds)
     .filter((g) => !g.analyzedAt && g.learnerSide)
     .sort((a, b) => (b.playedAt ?? b.importedAt) - (a.playedAt ?? a.importedAt))
+}
+
+/** Rough work in a game: its moves, or next to nothing when Lichess already analysed it. */
+const workIn = (g: GameRecord) => (g.precomputed ? 2 : Math.max(10, (g.learnerMoves ?? 30) * 2))
+
+/**
+ * Analyses every imported game that has a known learner side and no analysis yet, several at once when the
+ * device allows it. Games share no engine memory nor cache, so the order never changes the result.
+ */
+export async function analyzePending(): Promise<void> {
+  if (sync.phase !== 'idle') return
+  const pending = pendingGames()
   sync.analyzedDone = 0
   sync.analyzedTotal = pending.length
   if (pending.length === 0) return
   sync.phase = 'analyzing'
+  sync.secondsLeft = null
   controller = new AbortController()
-  const provider = lazyProvider()
+  const { signal } = controller
+  const engines = analysisEngines(pending.length)
+  const startedAt = Date.now()
+  const totalWork = pending.reduce((n, g) => n + workIn(g), 0)
+  let doneWork = 0
   try {
-    for (const g of pending) {
-      if (controller.signal.aborted) break
-      sync.currentLabel = g.white + ' – ' + g.black
-      try {
+    const result = await runPool({
+      items: pending,
+      engines,
+      signal,
+      onItemError: () => (sync.error = 'sync.error.analysis'),
+      job: async (g, provider) => {
+        sync.currentLabel = g.white + ' – ' + g.black
         const analyzed = await analyzePgn(g.pgn, {
           provider,
           depth: app.learner.settings.bulkDepth,
@@ -198,25 +219,23 @@ export async function analyzePending(): Promise<void> {
           ...(g.clockSeries ? { clockSeries: g.clockSeries } : {}),
           ...(g.clockInitialSec !== undefined ? { clockInitialSec: g.clockInitialSec } : {}),
           ...(g.clockIncrementSec !== undefined ? { clockIncrementSec: g.clockIncrementSec } : {}),
-          cache,
-          signal: controller.signal
+          signal
         })
+        // Deleted while it was being analysed: it must not come back.
+        if (!app.learner.games.some((x) => x.id === g.id)) return
         storeAnalyzedGame(analyzed, g.learnerSide)
         sync.analyzedDone++
-      } catch (e) {
-        if ((e as Error).name === 'AbortError') break
-        // A broken engine stops the queue; a single bad game is skipped and reported.
-        if ((e as Error).name === 'EngineError') {
-          sync.error = 'sync.error.engine'
-          break
-        }
-        sync.error = 'sync.error.analysis'
+        doneWork += workIn(g)
+        sync.secondsLeft = remainingSeconds(Date.now() - startedAt, doneWork, totalWork)
       }
-    }
+    })
+    if (result === 'engine') sync.error = 'sync.error.engine'
   } finally {
+    releaseEngines(engines)
     controller = null
     sync.phase = 'idle'
     sync.currentLabel = ''
+    sync.secondsLeft = null
     await persistNow()
   }
 }

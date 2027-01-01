@@ -1,4 +1,5 @@
 import { COMPETENCIES, centrality, getCompetency } from './competencies'
+import { SPEEDS } from './types'
 import type {
   AttemptInput,
   CompetencyState,
@@ -86,6 +87,8 @@ export function defaultSettings(): Settings {
     sound: false,
     accounts: {},
     autoSync: true,
+    speeds: [...SPEEDS],
+    syncGames: 60,
     bulkDepth: 10
   }
 }

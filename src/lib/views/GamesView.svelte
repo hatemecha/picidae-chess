@@ -8,7 +8,7 @@
   import AccountLink from '../components/AccountLink.svelte'
   import SyncStatus from '../components/SyncStatus.svelte'
   import { app, addGames, openGame, persistSoon, setView } from '../state.svelte'
-  import { analyzePending, sync, syncNow, unlinkAccount, type AccountKind } from '../sync.svelte'
+  import { analyzePending, pendingGames, sync, syncNow, unlinkAccount, type AccountKind } from '../sync.svelte'
   import { t, tn } from '../i18n/index.svelte'
   import { gameFromPgn, splitPgnGames } from '../domain/games'
   import type { AnalyzedError, GameRecord } from '../domain/types'
@@ -22,7 +22,7 @@
   const accounts = $derived(app.learner.settings.accounts)
   const games = $derived([...app.learner.games].sort((a, b) => (b.playedAt ?? b.importedAt) - (a.playedAt ?? a.importedAt)))
   const pendingSide = $derived(app.learner.games.filter((g) => !g.learnerSide).length)
-  const pendingAnalysis = $derived(app.learner.games.filter((g) => !g.analyzedAt && g.learnerSide).length)
+  const pendingAnalysis = $derived(pendingGames().length)
   const busy = $derived(sync.phase !== 'idle')
   const rows = $derived(
     games.slice(0, list.limit).map((game) => ({

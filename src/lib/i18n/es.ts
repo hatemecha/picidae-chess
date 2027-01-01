@@ -1030,7 +1030,7 @@ export const es = {
   'review.legendBest': 'Verde: la mejor jugada según el motor.',
   'review.reach.punished': 'Probablemente estaba a tu alcance: tu rival podía castigarlo en la jugada siguiente.',
   'review.reach.likely': 'Probablemente estaba a tu alcance: la buena jugada se ve sin calcular mucho.',
-  'review.reach.engine': 'Probablemente solo la encuentra un motor. No te preocupes por esta: casi no cuenta en tu entrenamiento.',
+  'review.reach.engine': 'Probablemente era muy difícil para tu nivel: casi no cuenta en tu entrenamiento.',
   'review.rivalPlayed': 'Tu rival jugó',
   'review.rivalSlip': 'Aquí tu rival se equivocó.',
   'review.noErrors': 'No hay errores que revisar en esta partida.',
@@ -1044,6 +1044,17 @@ export const es = {
   'games.error.clock': 'te quedaban {left}',
   'pattern.trainAll': 'Entrenar las {count}',
   'pattern.trainAllOne': 'Entrenar esta posición',
+  'sync.left': 'quedan ~{minutes} min',
+  'sync.leftSoon': 'queda menos de un minuto',
+  'settings.speeds': 'Ritmos que cuentan',
+  'settings.speedsDesc': 'Solo se descargan y analizan partidas de estos ritmos, y solo ellas cuentan en tu perfil. Las que ya tienes no se borran.',
+  'settings.speed.bullet': 'Bala',
+  'settings.speed.blitz': 'Blitz',
+  'settings.speed.rapid': 'Rápidas',
+  'settings.speed.classical': 'Clásicas',
+  'settings.speed.correspondence': 'Por correspondencia',
+  'settings.syncGames': 'Partidas por descarga',
+  'settings.syncGamesDesc': 'Como mucho, por cuenta y en cada sincronización (de 10 a 300). Más partidas dan un perfil más fiable y tardan más en analizarse.',
 }
 
 export type Dict = typeof es

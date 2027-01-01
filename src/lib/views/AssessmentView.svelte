@@ -163,11 +163,11 @@
     try {
       const result = await analyzePgn(draft.pgn, {
         source: 'assessment', sourceId: String(draft.startedAt), learnerSide: draft.side,
-        provider: lazyProvider(), depth: app.learner.settings.engineDepth, signal: controller.signal,
+        provider: lazyProvider('play'), depth: app.learner.settings.engineDepth, signal: controller.signal,
         onProgress: (d, n) => { done = d; total = n }
       })
       // Measured before saving, so the questions of the review do not change under the learner.
-      for (const err of result.errors.filter((e) => e.side === draft.side)) err.reach = await searchReach(err, lazyProvider(), controller.signal)
+      for (const err of result.errors.filter((e) => e.side === draft.side)) err.reach = await searchReach(err, lazyProvider('play'), controller.signal)
       if (controller.signal.aborted) return
       const sourceId = String(draft.startedAt)
       result.game.moveSeconds = [...draft.seconds]

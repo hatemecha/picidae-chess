@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js'
-import type { GameRecord, PrecomputedEval } from './types'
+import { SPEEDS } from './types'
+import type { GameRecord, PrecomputedEval, Speed } from './types'
 
 /** Parses PGN tag pairs. */
 export function parsePgnHeaders(pgn: string): Record<string, string> {
@@ -377,4 +378,9 @@ export const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,29}$/
 
 export function isValidUsername(u: string): boolean {
   return USERNAME_RE.test(u.trim())
+}
+
+/** Games of the speeds the learner chose. Games without a known speed and assessment games always count. */
+export function countedGames(games: GameRecord[], speeds: readonly Speed[]): GameRecord[] {
+  return games.filter((g) => g.source === 'assessment' || !SPEEDS.includes(g.speed as Speed) || speeds.includes(g.speed as Speed))
 }

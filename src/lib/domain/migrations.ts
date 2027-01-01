@@ -5,6 +5,7 @@ import { COMPETENCIES } from './competencies'
 
 const COMPETENCY_IDS: ReadonlySet<string> = new Set(COMPETENCIES.map((c) => c.id))
 import { STATE_VERSION, createCompetencyState, createEmptyState, defaultSettings } from './mastery'
+import { SPEEDS } from './types'
 import type { ActiveSessionState, CompetencyState, ItemEvidence, LearnerState, Placement, Settings, SyncState } from './types'
 
 export const CURRENT_VERSION = STATE_VERSION
@@ -34,6 +35,7 @@ function normalizeSettings(raw: unknown): Settings {
   const acc = isObject(s.accounts) ? s.accounts : {}
   const lichess = username(acc.lichess)
   const chesscom = username(acc.chesscom)
+  const speeds = SPEEDS.filter((x) => Array.isArray(s.speeds) && s.speeds.includes(x))
   return {
     lang: s.lang === 'en' ? 'en' : 'es',
     theme: s.theme === 'light' || s.theme === 'system' ? s.theme : 'dark',
@@ -46,6 +48,8 @@ function normalizeSettings(raw: unknown): Settings {
     sound: bool(s.sound, d.sound),
     accounts: { ...(lichess ? { lichess } : {}), ...(chesscom ? { chesscom } : {}) },
     autoSync: bool(s.autoSync, d.autoSync),
+    speeds: speeds.length ? speeds : d.speeds,
+    syncGames: Math.round(num(s.syncGames, d.syncGames, 10, 300)),
     bulkDepth: Math.round(num(s.bulkDepth, d.bulkDepth, 6, 18)),
     ...(normalizeCoach(s.coach) ? { coach: normalizeCoach(s.coach)! } : {})
   }

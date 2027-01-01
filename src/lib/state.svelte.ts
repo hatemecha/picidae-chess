@@ -12,6 +12,7 @@ import {
 } from './domain/mastery'
 import { migrateLearnerState, CURRENT_VERSION } from './domain/migrations'
 import { buildProfile, needWeights, placementFromGames, type PlayerProfile } from './domain/profile'
+import { countedGames } from './domain/games'
 import { findPatterns, trainablePositions, type Pattern, type PatternCase, type PatternId } from './domain/patterns'
 import { buildStyle, traitNeeds, type StyleProfile } from './domain/style'
 import { buildReportPayload, type ReportPayload } from './coachLlm'
@@ -199,6 +200,22 @@ export function updateSettings(patch: Partial<Settings>): void {
   persistSoon()
 }
 
+/** Which games are downloaded and counted. What is already saved stays; only what counts changes. */
+export function updateGameFilter(patch: Partial<Pick<Settings, 'speeds' | 'syncGames'>>): void {
+  const { speeds, syncGames } = app.learner.settings
+  // Asking for more than before looks again at the whole history, not only at what is newer than the last game.
+  if (patch.speeds?.some((s) => !speeds.includes(s)) || (patch.syncGames ?? 0) > syncGames) {
+    delete app.learner.sync.lichessLastGameAt
+    delete app.learner.sync.chesscomLastGameAt
+  }
+  updateSettings(patch)
+  gamesChanged()
+  refreshPlacement()
+}
+
+/** The games that count for the profile, by the speeds chosen in settings. */
+const counted = () => countedGames(app.learner.games, app.learner.settings.speeds)
+
 // ---------- Profile (memoised by games version) ----------
 
 let profileCache: { version: number; count: number; profile: PlayerProfile } | null = null
@@ -207,7 +224,7 @@ export function getProfile(): PlayerProfile {
   const version = app.gamesVersion
   const count = app.learner.games.length
   if (profileCache && profileCache.version === version && profileCache.count === count) return profileCache.profile
-  const profile = buildProfile(app.learner.games, app.learner.placement?.rating)
+  const profile = buildProfile(counted(), app.learner.placement?.rating)
   profileCache = { version, count, profile }
   return profile
 }
@@ -219,7 +236,7 @@ export function getStyle(): StyleProfile {
   const version = app.gamesVersion
   const count = app.learner.games.length
   if (styleCache && styleCache.version === version && styleCache.count === count) return styleCache.style
-  const style = buildStyle(app.learner.games, getProfile().stageStart)
+  const style = buildStyle(counted(), getProfile().stageStart)
   styleCache = { version, count, style }
   return style
 }
@@ -231,7 +248,7 @@ export function getPatterns(): Pattern[] {
   const version = app.gamesVersion
   const count = app.learner.games.length
   if (patternCache && patternCache.version === version && patternCache.count === count) return patternCache.patterns
-  const patterns = findPatterns(app.learner.games, app.learner.placement?.rating, getProfile().stageStart)
+  const patterns = findPatterns(counted(), app.learner.placement?.rating, getProfile().stageStart)
   patternCache = { version, count, patterns }
   return patterns
 }
@@ -343,7 +360,7 @@ function gamesChanged(): void {
 
 /** Updates the rating placement from rated games (never overrides a newer diagnostic placement). */
 export function refreshPlacement(now = Date.now()): void {
-  const placement = placementFromGames(app.learner.games, now)
+  const placement = placementFromGames(counted(), now)
   if (!placement) return
   const prev = app.learner.placement
   if (prev && prev.source === 'diagnostic' && prev.at > now - 86_400_000 * 30) return

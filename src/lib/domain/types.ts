@@ -354,6 +354,9 @@ export interface DiagnosticRecord {
 
 export type ThemePref = 'dark' | 'light' | 'system'
 
+export const SPEEDS = ['bullet', 'blitz', 'rapid', 'classical', 'correspondence'] as const
+export type Speed = (typeof SPEEDS)[number]
+
 export interface Settings {
   lang: Lang
   /** Colour theme. Dark by default. */
@@ -370,6 +373,10 @@ export interface Settings {
   accounts: { lichess?: string; chesscom?: string }
   /** Fetch and analyse new games automatically when the app opens. */
   autoSync: boolean
+  /** Speeds that are downloaded, analysed and counted in the profile. */
+  speeds: Speed[]
+  /** Most games asked for in each download. */
+  syncGames: number
   /** Stockfish depth for background analysis of many games. */
   bulkDepth: number
   /** Optional written report by a language model, with the learner's own key. Off when absent. */

@@ -6,6 +6,7 @@
     compact?: boolean
   }
   let { compact = false }: Props = $props()
+  const left = $derived(sync.secondsLeft === null ? '' : sync.secondsLeft < 60 ? t('sync.leftSoon') : t('sync.left', { minutes: Math.round(sync.secondsLeft / 60) }))
   const pct = $derived(sync.analyzedTotal > 0 ? Math.round((sync.analyzedDone / sync.analyzedTotal) * 100) : 0)
 </script>
 
@@ -39,7 +40,7 @@
         <span class="fill {sync.phase !== 'analyzing' ? 'indeterminate' : ''}" style="width: {sync.phase === 'analyzing' ? pct : 35}%"></span>
       </div>
       {#if sync.currentLabel}
-        <p class="tiny subtle">{sync.currentLabel}</p>
+        <p class="tiny subtle">{[left, sync.currentLabel].filter(Boolean).join(' · ')}</p>
       {/if}
       <p class="tiny subtle">{t('sync.keepTraining')}</p>
     </div>

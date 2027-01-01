@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { app, deleteAllData, exportDataJson, importDataJson, persistSoon, reportPayload, updateSettings } from '../state.svelte'
+  import { app, deleteAllData, exportDataJson, importDataJson, persistSoon, reportPayload, updateGameFilter, updateSettings } from '../state.svelte'
   import { untrack } from 'svelte'
   import { CoachError, DEFAULT_MODELS, listModels, type ModelOption } from '../coachLlm'
-  import type { CoachSettings } from '../domain/types'
+  import { SPEEDS, type CoachSettings, type Speed } from '../domain/types'
   import { t } from '../i18n/index.svelte'
 
   let notice = $state<{ kind: 'ok' | 'error'; text: string } | null>(null)
@@ -20,6 +20,17 @@
   function setBulkDepth(event: Event) {
     const n = Number((event.currentTarget as HTMLInputElement).value)
     if (Number.isFinite(n)) updateSettings({ bulkDepth: Math.min(18, Math.max(6, Math.round(n))) })
+  }
+  function toggleSpeed(s: Speed) {
+    const on = app.learner.settings.speeds
+    const next = SPEEDS.filter((x) => (x === s ? !on.includes(x) : on.includes(x)))
+    if (next.length) updateGameFilter({ speeds: next })
+  }
+  function setSyncGames(event: Event) {
+    const input = event.currentTarget as HTMLInputElement
+    const n = Number(input.value)
+    if (Number.isFinite(n) && n > 0) updateGameFilter({ syncGames: Math.min(300, Math.max(10, Math.round(n))) })
+    input.value = String(app.learner.settings.syncGames)
   }
   function exportAll() {
     const blob = new Blob([exportDataJson()], { type: 'application/json' })
@@ -196,6 +207,23 @@
           <span class="field-label">{t('settings.autoSync')}</span>
           <span class="field-hint" style="display: block;">{t('settings.autoSyncDesc')}</span>
         </span>
+      </label>
+
+      <div class="field" role="group" aria-labelledby="speeds-label" aria-describedby="speeds-hint">
+        <span class="field-label" id="speeds-label">{t('settings.speeds')}</span>
+        <div class="chips">
+          {#each SPEEDS as s (s)}
+            {const on = $derived(app.learner.settings.speeds.includes(s))}
+            <button type="button" class="chip" aria-pressed={on} disabled={on && app.learner.settings.speeds.length === 1} onclick={() => toggleSpeed(s)}>{t('settings.speed.' + s)}</button>
+          {/each}
+        </div>
+        <span class="field-hint" id="speeds-hint">{t('settings.speedsDesc')}</span>
+      </div>
+
+      <label class="field" for="sync-games-setting">
+        <span class="field-label">{t('settings.syncGames')}</span>
+        <input id="sync-games-setting" class="input short-input" type="number" min="10" max="300" value={app.learner.settings.syncGames} onchange={setSyncGames} />
+        <span class="field-hint">{t('settings.syncGamesDesc')}</span>
       </label>
 
       <details class="advanced">
