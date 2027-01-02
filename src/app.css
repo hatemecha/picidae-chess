@@ -1,3 +1,20 @@
+@font-face {
+  font-family: 'Young Serif';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/young-serif/files/young-serif-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Young Serif';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/young-serif/files/young-serif-latin-ext-400-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 /*
   Colour carries meaning, the same everywhere:
   green = correct, best move, the action to take · red = a mistake, your bad move
@@ -109,6 +126,7 @@
   --check-ring: rgba(215, 67, 47, 0.8);
   --check-glow: rgba(215, 67, 47, 0.38);
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-title: 'Young Serif', Georgia, serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 }
 
@@ -130,7 +148,10 @@ h1, h2, h3, h4 {
   margin: 0;
   line-height: 1.2;
   letter-spacing: -0.018em;
-  font-weight: 640;
+  font-family: var(--font-title);
+  /* Young Serif only has one weight: never let the browser fake a bold. */
+  font-weight: 400;
+  font-synthesis: none;
 }
 
 h1 { font-size: var(--text-display); }
@@ -192,7 +213,8 @@ html { scrollbar-color: var(--border-strong) transparent; scrollbar-width: thin;
   border: 0;
   padding: 4px 8px;
   margin-left: -8px;
-  font-weight: 680;
+  font-family: var(--font-title);
+  font-synthesis: none;
   font-size: var(--text-title);
   letter-spacing: -0.02em;
   color: var(--ink);

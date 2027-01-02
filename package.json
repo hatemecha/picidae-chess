@@ -17,6 +17,7 @@
     "exercises:build": "node scripts/build-content.mjs"
   },
   "dependencies": {
+    "@fontsource/young-serif": "^5.3.1",
     "chess.js": "^1.4.0",
     "ts-fsrs": "^6.0.1"
   },
